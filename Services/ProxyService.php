@@ -588,7 +588,7 @@ class ProxyService
 
         if ($category) {
             // 优先级方向与 Ability 路由统一：数值大=优先级高，降序排列
-            return ModelMapping::where('category_id', $category->id)
+            $mappings = ModelMapping::where('category_id', $category->id)
                 ->where('status', 1)
                 ->whereHas('channel', function ($q) {
                     $q->where('status', 1);
@@ -596,6 +596,8 @@ class ProxyService
                 ->with('channel')
                 ->orderBy('priority', 'desc')
                 ->get();
+
+            return $this->shuffleSamePriority($mappings);
         }
 
         // 2. 按渠道中具体模型名查找（优先级降序，与 Ability 路由方向一致）
@@ -619,7 +621,25 @@ class ProxyService
             }
         }
 
-        return $mappings;
+        return $this->shuffleSamePriority($mappings);
+    }
+
+    /**
+     * 同优先级映射随机打散（无 Key 兜底路径流量均衡）
+     *
+     * 同级映射数量多时（如 glm-5.2 下 11 个渠道全为 priority=0），
+     * ORDER BY 同值返回顺序固定，降级链始终从同一渠道开始、后排渠道永远无流量；
+     * 组内随机打散后同级渠道均匀分摊，优先级层级间顺序保持不变。
+     */
+    protected function shuffleSamePriority($mappings)
+    {
+        return $mappings
+            ->groupBy(fn ($mapping) => (int) ($mapping->priority ?? 0))
+            ->sortKeysDesc()
+            ->flatMap(function ($group) {
+                return $group->count() > 1 ? $group->shuffle()->values() : $group->values();
+            })
+            ->values();
     }
 
     /**
