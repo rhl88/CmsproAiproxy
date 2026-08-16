@@ -181,11 +181,10 @@ class ChannelKeyService
 
         if (!$channel->is_multi_key) {
             // 单 Key 模式：直接从 Channel 对象获取（无可调度空间，不做节流）
+            // 免 Key 渠道（api_key 为空，如 Kilo 按 IP 认证的免费网关）返回空 Key 放行，
+            // BaseAdapter 对空 Key 不附加 Authorization 头
             $key = $channel->api_key;
-            if (empty($key)) {
-                return ['', 0, new \RuntimeException('渠道未配置API密钥')];
-            }
-            return [$key, 0, null];
+            return [$key ?? '', 0, null];
         }
 
         // 多 Key 模式
@@ -501,7 +500,9 @@ class ChannelKeyService
         $this->reactivateExpiredKeys($channel);
 
         if (!$channel->is_multi_key) {
-            return !empty($channel->api_key) ? 1 : 0;
+            // 单 Key 模式恒为 1 个槽位：api_key 为空即免 Key 渠道（按 IP 认证等），
+            // 请求可正常发出（不带鉴权头），不应被判为"无可用 Key"而跳过
+            return 1;
         }
 
         return ChannelKey::where('channel_id', $channel->id)
