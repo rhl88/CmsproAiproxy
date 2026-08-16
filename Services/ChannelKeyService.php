@@ -38,7 +38,9 @@ class ChannelKeyService
                     'channel_id' => $channel->id,
                     'key_index' => 0,
                     'key_value' => $channel->api_key,
-                    'status' => $channel->status,
+                    // Key 的 status 表达 Key 自身健康度（运行期由限流/quota 机制禁用/恢复），
+                    // 不继承渠道生命周期状态（新建渠道初始 status=2，继承会把 Key 禁用落库）
+                    'status' => 1,
                 ]);
             }
             return;
@@ -98,13 +100,18 @@ class ChannelKeyService
                     $existing->update(['remark' => $newKey['remark'] ?: null]);
                 }
             } else {
-                // 新 Key：继承渠道启用状态插入
+                // 新 Key：默认启用。Key 的 status 表达 Key 自身健康度（运行期由限流/
+                // quota 机制禁用/恢复），不继承渠道生命周期状态——新建渠道初始
+                // status=2（未配置模型），此前按渠道状态继承会把 Key 以禁用落库，
+                // 渠道启用前点「映射」测试时取不到可用 Key，以空 Bearer 请求上游
+                // 报 401 Invalid token（实测渠道 120 事故）。渠道级调度控制由渠道
+                // 状态与熔断器负责，Key 保持启用在渠道停用期间无副作用
                 $created = ChannelKey::create([
                     'channel_id' => $channel->id,
                     'key_index' => $nextTempIndex + $tempIndex,
                     'key_value' => $newKey['key'],
                     'remark' => $newKey['remark'] ?: null,
-                    'status' => $channel->status == 1 ? 1 : 0,
+                    'status' => 1,
                 ]);
                 $keepIds[] = $created->id;
             }
