@@ -57,6 +57,18 @@ class ServiceProvider extends BaseServiceProvider
                 }
             })->name('aiproxy_channel_recover')->everyFiveMinutes()->withoutOverlapping(10);
 
+            // 渠道动态优先级 - 每小时（开关控制：按近1小时成功率/耗时围绕手工基线调整，防重入）
+            $schedule->call(function () {
+                try {
+                    $result = app(\App\Apps\CmsproAiproxy\Services\AutoPriorityService::class)->adjustAll();
+                    if ($result['adjusted'] > 0) {
+                        \Illuminate\Support\Facades\Log::info('AI代理动态优先级调整', $result);
+                    }
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('AI代理动态优先级调整失败', ['error' => $e->getMessage()]);
+                }
+            })->name('aiproxy_auto_priority')->hourly()->withoutOverlapping(10);
+
             // 过期调用日志清理 - 每天 03:00（按 log_retention_days 配置保留，防重入）
             $schedule->call(function () {
                 try {

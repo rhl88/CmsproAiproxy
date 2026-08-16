@@ -17,7 +17,8 @@ class SettingsController extends Controller
         $settings = [];
         $keys = ['api_key', 'global_timeout', 'max_fallback_channels', 'log_retention_days', 'enable_stats', 'verify_ssl',
                  'user_key_enabled', 'user_key_max_count', 'key_min_interval', 'user_key_groups',
-                 'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit', 'debug_logs'];
+                 'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit',
+                 'debug_logs', 'auto_priority_enabled'];
 
         foreach ($keys as $key) {
             $item = ConfigItem::where('code', 'app_cmspro_aiproxy_' . $key)->first();
@@ -59,7 +60,8 @@ class SettingsController extends Controller
         foreach ($data as $key => $value) {
             if (in_array($key, ['api_key', 'global_timeout', 'max_fallback_channels', 'log_retention_days', 'enable_stats', 'verify_ssl',
                                  'user_key_enabled', 'user_key_max_count', 'key_min_interval', 'user_key_groups',
-                                 'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit'])) {
+                                 'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit',
+                                 'auto_priority_enabled'])) {
                 // 允许申请用户组：数组转为逗号分隔的组ID字符串存储
                 if ($key === 'user_key_groups' && is_array($value)) {
                     $value = implode(',', array_filter($value, 'is_numeric'));

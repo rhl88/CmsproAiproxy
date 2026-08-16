@@ -2,7 +2,7 @@
     "id": "cmspro.aiproxy",
     "name": "AI聚合代理",
     "description": "AI模型聚合代理，对接多供应商，支持分类路由、优先级降级、调用统计",
-    "version": "3.8.7",
+    "version": "3.9.0",
     "icon": "fa fa-robot",
     "author": "CmsPro",
     "require": {
@@ -200,6 +200,13 @@
                     "type": "switch",
                     "value": "1",
                     "tips": "关闭后不记录调用日志和统计数据"
+                },
+                {
+                    "name": "auto_priority_enabled",
+                    "title": "动态优先级",
+                    "type": "switch",
+                    "value": "0",
+                    "tips": "开启后每小时根据近1小时成功率与平均耗时自动调整渠道优先级：表现差降级（最多低于手工基线30），恢复后逐步升回基线；手工配置的优先级始终是回升锚点"
                 },
                 {
                     "name": "debug_logs",

@@ -146,6 +146,11 @@ class ChannelService
         $keys = $data['keys'] ?? null;
         unset($data['keys']);
 
+        // 显式指定优先级时同步基线（动态优先级围绕手工配置浮动，人工配置始终是锚点）
+        if (isset($data['priority'])) {
+            $data['base_priority'] = $data['priority'];
+        }
+
         // 未绑定模型时禁止启用，自动降级为「未配置模型」状态
         $degraded = false;
         if (empty($data['models'] ?? []) && (int)($data['status'] ?? 0) === Channel::STATUS_ENABLED) {
@@ -190,6 +195,11 @@ class ChannelService
         // api_key 为空字符串时不更新（前端传空表示不修改）
         if (isset($data['api_key']) && $data['api_key'] === '') {
             unset($data['api_key']);
+        }
+
+        // 手工编辑优先级时基线同步更新（局部更新未携带 priority 时不触碰基线）
+        if (isset($data['priority'])) {
+            $data['base_priority'] = $data['priority'];
         }
 
         $item->update($data);

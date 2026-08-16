@@ -105,6 +105,7 @@ abstract class AiproxyTestCase extends TestCase
                 $table->json('discover_models_config')->nullable();
                 $table->text('models')->default('[]');
                 $table->integer('priority')->default(0);
+                $table->integer('base_priority')->nullable()->comment('手工配置的优先级基线，动态调整围绕其浮动');
                 $table->integer('weight')->default(1);
                 $table->unsignedTinyInteger('status')->default(1);
                 $table->unsignedTinyInteger('max_retries')->default(1);
@@ -124,6 +125,14 @@ abstract class AiproxyTestCase extends TestCase
                 $table->string('disabled_source', 20)->nullable();
                 $table->timestamp('create_time')->nullable();
                 $table->timestamp('update_time')->nullable();
+            });
+        }
+
+        // 共享库中已存在的旧表补 base_priority 列（对齐 2026_08_16_000034 迁移）
+        if (Schema::hasTable('app_cmspro_aiproxy_channels')
+            && !Schema::hasColumn('app_cmspro_aiproxy_channels', 'base_priority')) {
+            Schema::table('app_cmspro_aiproxy_channels', function ($table) {
+                $table->integer('base_priority')->nullable()->comment('手工配置的优先级基线，动态调整围绕其浮动')->after('priority');
             });
         }
 

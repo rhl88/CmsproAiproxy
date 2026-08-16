@@ -122,6 +122,12 @@
                             <input type="checkbox" name="debug_logs" lay-skin="switch" lay-text="开启|关闭" lay-filter="debug_logs">
                             <div class="item-tips">开启后代理运行过程日志（截断max_tokens、降级、限流冷却等 INFO/WARNING）写入系统日志文件；关闭可避免高频过程日志刷屏。数据库结构化日志与 ERROR 不受影响，排查问题时建议临时开启</div>
                         </div>
+
+                        <div class="settings-item">
+                            <label class="item-label">动态优先级</label>
+                            <input type="checkbox" name="auto_priority_enabled" lay-skin="switch" lay-text="开启|关闭" lay-filter="auto_priority_enabled">
+                            <div class="item-tips">每小时按近1小时成功率与平均耗时自动调整渠道优先级：表现差（成功率&lt;90%或均耗时&gt;15s）降2，恢复后逐步升回；调整始终围绕手工配置的基线（最低低于基线30，回升不超过基线），手工修改渠道优先级即重置基线</div>
+                        </div>
                     </div>
 
                     <div class="settings-section" style="margin-top:25px;">
@@ -315,6 +321,9 @@ layui.use(['form', 'jquery', 'layer'], function() {
                     if (d.debug_logs !== undefined) {
                         $('input[name="debug_logs"]').prop('checked', d.debug_logs == '1' || d.debug_logs === true);
                     }
+                    if (d.auto_priority_enabled !== undefined) {
+                        $('input[name="auto_priority_enabled"]').prop('checked', d.auto_priority_enabled == '1' || d.auto_priority_enabled === true);
+                    }
                     if (d.user_key_enabled !== undefined) {
                         var keyEnabled = d.user_key_enabled == '1' || d.user_key_enabled === true;
                         $('input[name="user_key_enabled"]').prop('checked', keyEnabled);
@@ -354,6 +363,8 @@ layui.use(['form', 'jquery', 'layer'], function() {
         else field.verify_ssl = '1';
         if (!field.debug_logs) field.debug_logs = '0';
         else field.debug_logs = '1';
+        if (!field.auto_priority_enabled) field.auto_priority_enabled = '0';
+        else field.auto_priority_enabled = '1';
         if (!field.user_key_enabled) field.user_key_enabled = '0';
         else field.user_key_enabled = '1';
         if (!field.user_key_max_count) field.user_key_max_count = '5';
