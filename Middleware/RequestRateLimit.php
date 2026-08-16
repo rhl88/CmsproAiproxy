@@ -52,8 +52,9 @@ class RequestRateLimit
                 ],
             ], 429, [
                 'Retry-After' => (string) $retryAfter,
-                'X-RateLimit-Limit' => (string) $limit,
-                'X-RateLimit-Remaining' => '0',
+                'x-ratelimit-limit-requests' => (string) $limit,
+                'x-ratelimit-remaining-requests' => '0',
+                'x-ratelimit-reset-requests' => $retryAfter . 's',
             ]);
         }
 
@@ -62,10 +63,13 @@ class RequestRateLimit
         $response = $next($request);
         $remaining = max(0, $limit - RateLimiter::attempts($key));
 
+        // 响应头对齐 OpenAI 标准（官方 SDK 依赖这些头做 429 自动退避重试），
+        // 仅请求级（RPM）维度；Token 级（TPM）头未限流不返回，避免虚假信息。
         // 流式响应（SSE）为 Symfony StreamedResponse，无 withHeaders 方法，
         // 统一通过 headers Bag 写入（对 Illuminate Response 同样适用，此时流尚未开始发送）
-        $response->headers->set('X-RateLimit-Limit', (string) $limit);
-        $response->headers->set('X-RateLimit-Remaining', (string) $remaining);
+        $response->headers->set('x-ratelimit-limit-requests', (string) $limit);
+        $response->headers->set('x-ratelimit-remaining-requests', (string) $remaining);
+        $response->headers->set('x-ratelimit-reset-requests', RateLimiter::availableIn($key) . 's');
 
         return $response;
     }
