@@ -511,9 +511,11 @@ layui.use(['form', 'jquery', 'layer'], function() {
                     $('input[name="test_base_url"]').val(ch.api_base.replace(/\/+$/, ''));
                 }
                 // 多Key模式仅使用第一个Key，单Key模式直接使用 api_key
-                var testKey = ch.is_multi_key
-                    ? (ch.keys && ch.keys.length ? ch.keys[0] : '')
-                    : (ch.api_key || '');
+                // keys 元素为 {key, remark} 对象（兼容旧数据字符串），直接取对象会填充 [object Object]
+                var firstKey = ch.keys && ch.keys.length
+                    ? (typeof ch.keys[0] === 'string' ? ch.keys[0] : (ch.keys[0].key || ''))
+                    : '';
+                var testKey = ch.is_multi_key ? firstKey : (ch.api_key || '');
                 if (testKey) {
                     $('input[name="test_api_key"]').val(testKey);
                 }

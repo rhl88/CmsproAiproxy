@@ -44,6 +44,15 @@ class ChannelKeyService
             return;
         }
 
+        // 数据保护：多 Key 渠道更新未携带 keys 且主表 api_key 为空时跳过同步。
+        // 多 Key 渠道主表 api_key 恒为空，若继续走下方换行分割会得到空列表，
+        // 把现有 Key 全部差量删除（实测渠道 117 Key 清空事故）。
+        // 主表 api_key 非空时不跳过：兼容「单Key→多Key 切换按历史 api_key 分割」
+        // 与「channel_keys 表为空但 api_key 有值」的兜底同步场景。
+        if ($keys === null && trim((string) $channel->api_key) === '') {
+            return;
+        }
+
         // 多 Key 模式：优先使用传入的 keys 数组，否则按换行分割（兼容旧数据）
         if ($keys === null) {
             $keys = explode("\n", str_replace("\r\n", "\n", $channel->api_key ?? ''));

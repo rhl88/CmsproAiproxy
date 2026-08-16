@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.8.5 | 更新日期：2026-08-16
+> 版本：3.8.6 | 更新日期：2026-08-16
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -1263,3 +1263,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.8.3 | 2026-08-16 | 请求级限流响应头对齐 OpenAI 标准：原自造头 `X-RateLimit-Limit`/`X-RateLimit-Remaining`（IETF 草案风格）改为官方头 `x-ratelimit-limit-requests`/`x-ratelimit-remaining-requests`，并新增 `x-ratelimit-reset-requests`（窗口重置剩余秒数，如 `59s`）；429 响应保留 `Retry-After` 且 reset 与其一致。官方 SDK（openai-python/openai-node）依赖这些头做 429 自动退避重试。系统仅做请求级（RPM）限流，Token 级（TPM）头不返回，避免虚假配额信息 |
 | 3.8.4 | 2026-08-16 | 修复渠道创建/更新接口空字段触发 500（SQLSTATE[23000] upstream_protocol cannot be null）：根因为 Laravel ConvertEmptyStringsToNull 中间件把空字符串转为 null 后，Eloquent 显式向 NOT NULL 列（仅设 default）写入 null 绕过默认值。渠道服务层（create/update）新增必填验证与空值规范化：① 名称/供应商/API地址缺失返回 40001 友好提示（如「供应商不能为空」），不再触发数据库异常；② 上游协议留空（「跟随供应商」）按供应商自动推断写入（gemini→gemini、anthropic→anthropic、其余→openai_compatible），与运行时 ProtocolResolver 逻辑一致；③ tag/remark null 回落空字符串，数值/枚举空值回落库默认。测试基类表结构同步补齐协议扩展列 |
 | 3.8.5 | 2026-08-16 | 新增 429 降级链递增退避：sensenova 等上游短时过载（429 + 过载响应体，秒级~十秒级自愈）时，原降级链零退避（渠道间仅约 0.8s）会在 5 秒内打穿全部候选渠道，把上游短抖动放大为「所有渠道均不可用」终态失败（实测 24h 成功量 151 次远未触达组配额、Key 全存活，8 分钟后上游自愈）。现 429 rate_limit 降级采用挂起递增退避：确定要向下一可用渠道发请求前按连续 429 次数线性递增等待（1s/2s/3s...封顶 5s），后续渠道全部冷却/无 Key 时不空等；无 429 降级时零等待，正常请求不受影响 |
+| 3.8.6 | 2026-08-16 | 修复多 Key 渠道密钥被意外清空（实测渠道 117）：任意一次不携带 keys 字段的渠道更新（或 keys=null）会触发 syncChannelKeys 按「主表 api_key 换行分割」同步，而多 Key 渠道主表 api_key 恒为空 → 得到空列表 → 差量删除全部现有 Key。现多 Key 渠道更新未携带 keys 且主表 api_key 为空时跳过同步（保留现有 Key）；显式 keys=[] 仍为合法清空；主表 api_key 非空时保留原分割逻辑（兼容单Key→多Key 切换与 channel_keys 空表兜底）。同版本修复测试对话页密钥填充 [object Object]：渠道详情返回的 keys 为 {key, remark} 对象数组，测试页直接取 ch.keys[0] 填充导致，现取 keys[0].key（兼容旧字符串数据） |
