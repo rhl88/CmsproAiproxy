@@ -341,7 +341,6 @@ class ProxyService
                     $errorBody = $this->extractErrorBody($e);
                     $errorType = $this->classifyErrorType($errorCode, $e, $errorBody);
                     $isQuota429 = $errorCode === 429 && $this->isQuotaExceededError($errorBody);
-                    $canFallback = $this->shouldFallback($e);
 
                     // quota 连击计数（渠道级共享原子自增，窗口 120 秒）：
                     // 窗口覆盖切 Key 重试间隔；渠道长冷却 330 分钟后计数早已过期，不会误伤恢复后的渠道
@@ -357,9 +356,8 @@ class ProxyService
                     }
 
                     // 降级去向预判（与后续实际处理分支一致），写入日志 fallback_reason 字段
-                    if (!$canFallback) {
-                        $fallbackReason = null;
-                    } elseif ($errorCode === 429 && !$isQuota429) {
+                    // 所有上游错误均可降级（含 400，详见 shouldFallbackChannelImmediately 注释）
+                    if ($errorCode === 429 && !$isQuota429) {
                         $fallbackReason = 'rate_limited';
                     } elseif ($isQuota429 && $quotaStreak >= 2) {
                         $fallbackReason = 'quota_exhausted';
@@ -375,11 +373,6 @@ class ProxyService
 
                     // 记录失败日志（含结构化字段：上游HTTP状态码/错误分类/降级去向/尝试序号）
                     $this->recordLog($requestId, $channel, $model, $mapping->actual_model, $mapping->category, 0, $isStream, null, $duration, false, $e->getMessage(), $clientIp, $apiKey?->id, $quotaMultiplier, $currentKeyIndex, $errorCode, $errorType, $fallbackReason, $totalAttempts);
-
-                    // 不可降级错误（如 400 参数错误）：直接返回错误给客户端
-                    if (!$canFallback) {
-                        return $this->errorFromException($e);
-                    }
 
                     // 走到这里的都是可降级失败：无论后续走哪条分支，Key 循环都算失败过
                     $keyLoopFailed = true;
@@ -920,23 +913,6 @@ class ProxyService
     }
 
     /**
-     * 判断是否应降级
-     *
-     * 400（参数格式错误）：换渠道/换Key同样会失败，不降级，直接返回错误给客户端
-     * 401/403/404/429/5xx/超时等：可降级，由后续逻辑决定降级到下一Key还是下一渠道
-     */
-    protected function shouldFallback(\Throwable $e): bool
-    {
-        if ($e instanceof \GuzzleHttp\Exception\ClientException) {
-            $code = $e->getResponse()->getStatusCode();
-            return $code !== 400;
-        }
-
-        // 服务端错误(5xx)、连接超时等 → 降级
-        return true;
-    }
-
-    /**
      * 从异常中解析 HTTP 错误码
      * 支持 Guzzle ClientException（4xx）和 ServerException（5xx）
      */
@@ -1101,11 +1077,12 @@ class ProxyService
     /**
      * 是否应该跳过 Key 切换直接降级到下一渠道
      * 404 模型不存在：换同渠道其他 Key 也是同样结果，但换渠道可能该模型存在
-     * 注意：400 参数错误已在 shouldFallback() 中拦截直接返回错误，不会走到这里
+     * 400：请求被上游拒绝，与 Key 无关（同渠道 Key 池共享同一上游入口与参数处理），
+     *      但换渠道可能成功（不同上游对参数支持不同，或原渠道自身故障）
      */
     protected function shouldFallbackChannelImmediately(?int $code): bool
     {
-        return $code === 404;
+        return $code === 404 || $code === 400;
     }
 
     /**
@@ -1187,23 +1164,6 @@ class ProxyService
             return true;
         }
         return $configKey === $apiKey;
-    }
-
-    /**
-     * 从异常生成错误响应
-     */
-    protected function errorFromException(\Throwable $e): \Illuminate\Http\JsonResponse
-    {
-        $code = 500;
-        $message = $e->getMessage();
-
-        if ($e instanceof \GuzzleHttp\Exception\ClientException) {
-            $code = $e->getResponse()->getStatusCode();
-            $body = json_decode($e->getResponse()->getBody()->getContents(), true);
-            $message = $body['error']['message'] ?? $e->getMessage();
-        }
-
-        return $this->errorResponse('request_error', $message, $code);
     }
 
     /**
