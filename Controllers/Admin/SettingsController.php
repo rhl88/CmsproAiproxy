@@ -2,6 +2,7 @@
 
 namespace App\Apps\CmsproAiproxy\Controllers\Admin;
 
+use App\Apps\CmsproAiproxy\Adapters\ClineAdapter;
 use App\Http\Responses\ApiResponse;
 use App\Models\ConfigGroup;
 use App\Models\ConfigItem;
@@ -102,7 +103,7 @@ class SettingsController extends Controller
     public function testChat(Request $request)
     {
         $data = $request->validate([
-            'protocol' => 'required|in:openai,gemini,anthropic',
+            'protocol' => 'required|in:openai,gemini,anthropic,cline',
             'base_url' => 'required|string',
             'api_key' => 'nullable|string',
             'model' => 'required|string',
@@ -137,7 +138,7 @@ class SettingsController extends Controller
     public function testConnection(Request $request): array
     {
         $data = $request->validate([
-            'protocol' => 'required|in:openai,gemini,anthropic',
+            'protocol' => 'required|in:openai,gemini,anthropic,cline',
             'base_url' => 'required|string',
             'api_key' => 'nullable|string',
         ]);
@@ -220,7 +221,7 @@ class SettingsController extends Controller
                     'anthropic-version' => '2023-06-01',
                 ];
                 break;
-            default: // openai
+            default: // openai / cline
                 $url = $baseUrl . '/chat/completions';
                 $body = [
                     'model' => $model,
@@ -231,6 +232,11 @@ class SettingsController extends Controller
                     'Content-Type' => 'application/json',
                     'Authorization' => 'Bearer ' . $apiKey,
                 ];
+                // Cline：附加产品标识头，否则受限模型返回 403
+                // （"only available via Cline product surfaces"）
+                if ($protocol === 'cline') {
+                    $headers += ClineAdapter::PRODUCT_HEADERS;
+                }
         }
 
         return [$url, $headers, $body];
@@ -331,13 +337,20 @@ class SettingsController extends Controller
      */
     protected function buildModelsRequest(string $protocol, string $baseUrl, string $apiKey): array
     {
-        $url = $baseUrl . '/models';
+        // Cline 无标准 /models 端点（404），模型列表在 /ai/cline/recommended-models
+        $url = $protocol === 'cline'
+            ? $baseUrl . '/ai/cline/recommended-models'
+            : $baseUrl . '/models';
         $headers = ['Accept' => 'application/json'];
 
         switch ($protocol) {
             case 'anthropic':
                 $headers['x-api-key'] = $apiKey;
                 $headers['anthropic-version'] = '2023-06-01';
+                break;
+            case 'cline':
+                $headers['Authorization'] = 'Bearer ' . $apiKey;
+                $headers += ClineAdapter::PRODUCT_HEADERS;
                 break;
             case 'gemini':
             default: // openai
@@ -360,6 +373,26 @@ class SettingsController extends Controller
         $models = [];
 
         switch ($protocol) {
+            case 'cline':
+                // Cline: /ai/cline/recommended-models 分组结构
+                // { "recommended": [...], "free": [...], "clinePass": [...], "clineCloud": [...] }
+                // 分组名写入 type 字段，便于区分免费与付费模型
+                foreach (['recommended', 'free', 'clinePass', 'clineCloud'] as $group) {
+                    foreach (($data[$group] ?? []) as $m) {
+                        if (!is_array($m)) {
+                            continue;
+                        }
+                        $id = (string) ($m['id'] ?? '');
+                        if ($id !== '') {
+                            $models[] = [
+                                'id' => $id,
+                                'name' => (string) ($m['name'] ?? $id),
+                                'type' => $group,
+                            ];
+                        }
+                    }
+                }
+                break;
             case 'gemini':
                 // Gemini: { "models": [{ "name": "models/gemini-pro", "displayName": "Gemini Pro" }] }
                 foreach ($data['models'] ?? [] as $m) {

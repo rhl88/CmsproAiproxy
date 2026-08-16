@@ -82,6 +82,7 @@
                                 <label>协议类型</label>
                                 <select name="test_protocol" lay-filter="testProtocol">
                                     <option value="openai">OpenAI Chat</option>
+                                    <option value="cline">Cline</option>
                                     <option value="gemini">Gemini</option>
                                     <option value="anthropic">Anthropic</option>
                                 </select>

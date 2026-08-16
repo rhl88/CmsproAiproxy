@@ -15,19 +15,21 @@ namespace App\Apps\CmsproAiproxy\Adapters;
 class ClineAdapter extends OpenAICompatibleAdapter
 {
     /**
-     * Cline 产品标识头
+     * Cline 产品标识头（公共常量，供接口测试页等独立链路复用）
      * 模拟 Cline 客户端身份，服务端据此放行"仅限 Cline 产品表面"的模型
      * 版本号参考 CmsproClineproxy 应用已验证的取值，可通过渠道 headers_config 覆盖
      */
+    public const PRODUCT_HEADERS = [
+        'X-CLIENT-TYPE'      => 'cline-sdk',
+        'X-CLIENT-VERSION'   => '4.1.5',
+        'X-PLATFORM'         => 'vscode',
+        'X-PLATFORM-VERSION' => '1.99.0',
+        'X-CORE-VERSION'     => '4.1.5',
+    ];
+
     protected function extraHeaders(): array
     {
-        return [
-            'X-CLIENT-TYPE'      => 'cline-sdk',
-            'X-CLIENT-VERSION'   => '4.1.5',
-            'X-PLATFORM'         => 'vscode',
-            'X-PLATFORM-VERSION' => '1.99.0',
-            'X-CORE-VERSION'     => '4.1.5',
-        ];
+        return self::PRODUCT_HEADERS;
     }
 
     /**

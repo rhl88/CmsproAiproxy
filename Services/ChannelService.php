@@ -355,6 +355,7 @@ class ChannelService
             'discover_models_config' => $item->discover_models_config ? json_encode($item->discover_models_config, JSON_UNESCAPED_UNICODE) : null,
             'remark' => $item->remark,
             'mappings_count' => $item->mappings()->count(),
+            'quotas_count' => \App\Apps\CmsproAiproxy\Models\Quota::where('channel_id', $item->id)->count(),
             'models' => $item->models,
             'priority' => $item->priority,
             'weight' => $item->weight,

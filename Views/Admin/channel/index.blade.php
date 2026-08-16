@@ -421,7 +421,7 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
         function buildContextEditor(modelName, ctxLen, maxOut, withSave) {
             var ctxVal = (ctxLen !== null && ctxLen !== undefined) ? ctxLen : '';
             var maxVal = (maxOut !== null && maxOut !== undefined) ? maxOut : '';
-            var inputStyle = 'width:90px;display:inline-block;height:26px;padding:0 6px;font-size:12px;';
+            var inputStyle = 'width:76px;display:inline-block;height:26px;padding:0 6px;font-size:12px;';
             var html = '<div style="margin-top:4px;font-size:12px;white-space:nowrap;">';
             html += '上下文: <input type="number" min="0" class="layui-input ctx-len-input" data-model="' + escapeHtml(modelName) + '" style="' + inputStyle + '" value="' + ctxVal + '" placeholder="未设置"> ';
             html += '最大输出: <input type="number" min="0" class="layui-input ctx-max-input" data-model="' + escapeHtml(modelName) + '" style="' + inputStyle + '" value="' + maxVal + '" placeholder="未设置">';
@@ -845,6 +845,10 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
             return '<span style="cursor:pointer;color:#1E9FFF;" title="点击查看详情">' + count + '</span>';
         } },
         { title: '策略', field: 'multi_key_mode', width: 80, align: 'center', templet: function(d) { return d.is_multi_key ? (d.multi_key_mode === 'random' ? '随机' : '轮询') : '-'; } },
+        { title: '额度', field: 'quotas_count', align: 'center', width: 80, event: 'viewQuotas', templet: function(d) {
+            var n = d.quotas_count || 0;
+            return n > 0 ? '<span style="cursor:pointer;color:#1E9FFF;">' + n + '</span>' : '<span style="color:#999;">0</span>';
+        } },
         { title: '优先级', field: 'priority', align: 'center', width: 84, sort: true },
         { title: '超时(秒)', field: 'timeout', align: 'center', width: 90 },
         { title: '状态', field: 'status', align: 'center', width: 150, templet: function(d) {
@@ -1052,6 +1056,50 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
             });
         } else if (obj.event === 'viewKeys') {
             openChannelKeysLayer(obj.data.id, obj.data.name);
+        } else if (obj.event === 'viewQuotas') {
+            var quotaLoadIdx = layer.load(1, {shade:[0.3, '#000']});
+            $.get('/admin/cmspro/aiproxy/api/quotas', { channel_id: obj.data.id, per_page: 200 }, function(r) {
+                layer.close(quotaLoadIdx);
+                if (r.code === 0 && r.data && r.data.items) {
+                    var list = r.data.items;
+                    var typeLabels = { tokens: 'Token额度', requests: '请求次数', rpm: 'RPM限制' };
+                    var typeColors = { tokens: 'layui-bg-blue', requests: 'layui-bg-green', rpm: 'layui-bg-orange' };
+                    var html = '<div style="padding:15px;max-height:420px;overflow:auto;">';
+                    if (!list.length) {
+                        html += '<div style="color:#999;">该渠道暂未配置额度</div>';
+                    } else {
+                        html += '<table class="layui-table" style="margin:0;">';
+                        html += '<thead><tr><th>具体模型</th><th>额度类型</th><th>额度上限</th><th>已使用</th><th>剩余</th><th>使用率</th><th>重置规则</th></tr></thead><tbody>';
+                        list.forEach(function(item) {
+                            var percent = item.usage_percent || 0;
+                            var barColor = percent >= 90 ? '#ff5722' : (percent >= 70 ? '#ffb800' : '#16b777');
+                            html += '<tr>';
+                            html += '<td style="word-break:break-all;">' + escapeHtml(item.model_label || '-') + '</td>';
+                            html += '<td style="text-align:center;"><span class="layui-badge ' + (typeColors[item.quota_type] || 'layui-bg-gray') + '">' + (typeLabels[item.quota_type] || item.quota_type) + '</span></td>';
+                            html += '<td style="text-align:center;">' + (item.quota_limit || 0) + '</td>';
+                            html += '<td style="text-align:center;">' + (item.quota_used || 0) + '</td>';
+                            html += '<td style="text-align:center;">' + (item.quota_remaining || 0) + '</td>';
+                            html += '<td><div style="display:flex;align-items:center;gap:8px;">'
+                                + '<div style="flex:1;background:#f0f0f0;border-radius:4px;height:14px;overflow:hidden;min-width:70px;">'
+                                + '<div style="width:' + percent + '%;background:' + barColor + ';height:100%;border-radius:4px;"></div></div>'
+                                + '<span style="font-size:12px;color:#666;white-space:nowrap;">' + percent + '%</span></div></td>';
+                            html += '<td style="font-size:12px;">' + escapeHtml(item.reset_type_label || '-') + '</td>';
+                            html += '</tr>';
+                        });
+                        html += '</tbody></table>';
+                    }
+                    html += '</div>';
+                    layer.open({
+                        type: 1,
+                        title: '额度信息 - ' + escapeHtml(obj.data.name) + '（共' + list.length + '条）',
+                        area: ['820px', '480px'],
+                        shadeClose: true,
+                        content: html
+                    });
+                } else {
+                    layer.msg('加载额度数据失败', {icon:2});
+                }
+            });
         } else if (obj.event === 'edit') {
             layer.open({ type:2, title:'编辑渠道：'+obj.data.name, shade:0.1, area:['680px','90%'], content:'/admin/cmspro/aiproxy/channels/form?id='+obj.data.id });
         } else if (obj.event === 'test') {

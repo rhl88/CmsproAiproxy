@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.10.0 | 更新日期：2026-08-16
+> 版本：3.11.0 | 更新日期：2026-08-16
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -1271,3 +1271,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.8.7 | 2026-08-16 | 新增免 Key 渠道支持（实测渠道 116 Kilo）：部分上游（如 Kilo 免费 gateway）按 IP 认证无需 API Key，此前 ProxyService 预检 getEnabledKeyCount 把「单 Key 模式 api_key 为空」判为 0 可用 Key 直接跳过渠道，最终报「所有渠道均不可用: 渠道没有可用的API密钥」——而 BaseAdapter 层本就支持空 Key（不附加 Authorization 头）。现单 Key 模式 api_key 为空视为免 Key 渠道（1 个匿名槽位）：预检放行、getNextEnabledKey 返回空 Key 无错误、请求不带鉴权头正常发出，健康因子也不再因此判 0（僵尸渠道）。多 Key 渠道 keys 全空/全禁用仍判 0 可用（配置错误语义不变） |
 | 3.9.0 | 2026-08-16 | 新增渠道动态优先级（设置页「动态优先级」开关，默认关闭）：每小时按近 1 小时使用情况自动调整渠道 priority——成功率 <90% 或均耗时 >15s 视为表现差降 2（下限 base-30），成功率 ≥98% 且均耗时 ≤8s 视为表现好升 1（回升至基线为止，降快升慢让故障渠道尽快让位）；新增 base_priority 基线字段锚定手工配置（渠道创建/手工编辑优先级时同步更新，存量渠道迁移回填），保证慢渠道恢复后能逐轮升回原位、人工配置始终是调整锚点；窗口内样本 <5 不调整，窗口外日志不统计；调整后自动同步 Ability 路由表。统计口径：logs 表 status IN (1,2) 计成功（2=降级成功） |
 | 3.10.0 | 2026-08-16 | 新增 Cline 供应商支持（provider=cline，默认地址 https://api.cline.bot/api/v1）：Cline API 基于 OpenAI 兼容协议但存在三点差异——① 对话与模型列表请求必须携带产品标识头（X-CLIENT-TYPE: cline-sdk 等），否则受限模型（如 deepseek/deepseek-v4-flash）返回 403「only available via Cline product surfaces」（实测复现：裸调 403、带头 200）；② 无标准 /models 端点（404），模型列表在 /ai/cline/recommended-models（recommended/free/clinePass 分组结构）；③ 非流式响应外层包 {"data":{...}}。新增 ClineAdapter（继承 OpenAICompatibleAdapter）：自动附加产品标识头（版本号可经渠道自定义 Header 覆盖）、解包非流式 data 外层、解析分组模型列表（分组名写入 type 字段区分免费/付费）；provider=cline 强制分发 ClineAdapter（显式 upstream_protocol 不覆盖）。同时修复通用缺陷：BaseAdapter::createClient 此前未应用渠道 headers_config（表单字段存在但实际请求不生效），现请求头合并顺序为基础头 < extraHeaders() < 渠道自定义 Header（所有适配器生效）。流式响应为标准 OpenAI 格式无需适配（含 delta.reasoning 思考流与末尾 usage）。测试：ClineAdapterTest 11 用例（分发优先级、标识头、Header 覆盖、data 解包、分组解析、脏数据、端到端分发），全量 125 测试/417 断言通过；真实渠道 118 端到端验证 deepseek/deepseek-v4-flash 对话成功 |
+| 3.11.0 | 2026-08-16 | ① 接口测试页支持 Cline 协议：测试页（testChat/testConnection）为独立调试链路，此前协议枚举仅 openai/gemini/anthropic 且手工构造请求不走 Adapter 体系，选 Cline 渠道对话仍 403、获取模型仍 404。现协议下拉新增 Cline 选项，三处支持：对话请求附加产品标识头（复用 ClineAdapter::PRODUCT_HEADERS 公共常量，与主链路同源不漂移）、模型列表改走 /ai/cline/recommended-models 端点、响应解析支持 recommended/free/clinePass/clineCloud 分组结构。② 渠道列表新增「额度」列（策略列右侧）：显示该渠道已配置的额度条数（quotas_count），点击数量弹层展示额度明细（具体模型、额度类型徽章、上限/已用/剩余、使用率进度条、重置规则说明），复用额度列表接口按 channel_id 过滤。测试：ClineAdapterTest 增 3 用例（测试页标识头/端点/分组解析）、新增 ChannelQuotaCountTest 2 用例（额度数量统计、按渠道过滤），全量 130 测试/434 断言通过 |

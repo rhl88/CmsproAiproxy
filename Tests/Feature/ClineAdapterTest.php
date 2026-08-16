@@ -191,6 +191,58 @@ class ClineAdapterTest extends AiproxyTestCase
         $this->assertSame('nvidia/nemotron-3.5-lightning', $models[0]['name']);
     }
 
+    /** 接口测试页：cline 协议对话请求携带产品标识头（403 修复） */
+    public function test测试页cline对话请求携带标识头(): void
+    {
+        $controller = new \App\Apps\CmsproAiproxy\Controllers\Admin\SettingsController();
+
+        $method = new \ReflectionMethod($controller, 'buildTestRequest');
+        $method->setAccessible(true);
+        [$url, $headers, $body] = $method->invoke(
+            $controller,
+            'cline',
+            'https://api.cline.bot/api/v1',
+            'sk-test',
+            'deepseek/deepseek-v4-flash',
+            [['role' => 'user', 'content' => 'hi']]
+        );
+
+        $this->assertSame('https://api.cline.bot/api/v1/chat/completions', $url);
+        $this->assertSame('cline-sdk', $headers['X-CLIENT-TYPE'] ?? null, '测试页 cline 对话必须带产品标识头');
+        $this->assertSame('Bearer sk-test', $headers['Authorization'] ?? null);
+        $this->assertSame('deepseek/deepseek-v4-flash', $body['model']);
+    }
+
+    /** 接口测试页：cline 协议模型列表走 recommended-models 端点并带标识头 */
+    public function test测试页cline模型列表端点正确(): void
+    {
+        $controller = new \App\Apps\CmsproAiproxy\Controllers\Admin\SettingsController();
+
+        $method = new \ReflectionMethod($controller, 'buildModelsRequest');
+        $method->setAccessible(true);
+        [$url, $headers] = $method->invoke($controller, 'cline', 'https://api.cline.bot/api/v1', 'sk-test');
+
+        $this->assertSame('https://api.cline.bot/api/v1/ai/cline/recommended-models', $url, 'Cline 无 /models 端点，须走 recommended-models');
+        $this->assertSame('cline-sdk', $headers['X-CLIENT-TYPE'] ?? null);
+    }
+
+    /** 接口测试页：cline 协议分组模型列表解析 */
+    public function test测试页cline分组模型解析(): void
+    {
+        $controller = new \App\Apps\CmsproAiproxy\Controllers\Admin\SettingsController();
+
+        $method = new \ReflectionMethod($controller, 'parseModelsResponse');
+        $method->setAccessible(true);
+        $models = $method->invoke($controller, 'cline', json_encode([
+            'free' => [['id' => 'deepseek/deepseek-v4-flash', 'name' => 'deepseek-v4-flash']],
+            'clinePass' => [['id' => 'cline-pass/glm-5.3']],
+        ]));
+
+        $this->assertCount(2, $models);
+        $this->assertSame('deepseek/deepseek-v4-flash', $models[0]['id']);
+        $this->assertSame('free', $models[0]['type']);
+    }
+
     /** 端到端：Cline 渠道请求经 ProxyService 分发实际发出（连接失败而非分发错误） */
     public function testCline渠道请求被实际分发(): void
     {
