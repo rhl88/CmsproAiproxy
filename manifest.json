@@ -1,0 +1,289 @@
+{
+    "id": "cmspro.aiproxy",
+    "name": "AI聚合代理",
+    "description": "AI模型聚合代理，对接多供应商，支持分类路由、优先级降级、调用统计",
+    "version": "3.8.2",
+    "icon": "fa fa-robot",
+    "author": "CmsPro",
+    "require": {
+        "php": ">=8.3",
+        "cmspro": ">=5.0.0"
+    },
+    "providers": [
+        "ServiceProvider"
+    ],
+    "install": "Install",
+    "menus": [
+        {
+            "title": "AI聚合代理",
+            "icon": "fa fa-share-alt",
+            "path": "/admin/cmspro/aiproxy",
+            "code": "admin_cmspro_aiproxy",
+            "order": 90,
+            "children": [
+                {
+                    "title": "分类管理",
+                    "icon": "fa fa-folder",
+                    "path": "/admin/cmspro/aiproxy/categories",
+                    "code": "admin_cmspro_aiproxy_categories",
+                    "order": 1
+                },
+                {
+                    "title": "渠道管理",
+                    "icon": "fa fa-plug",
+                    "path": "/admin/cmspro/aiproxy/channels",
+                    "code": "admin_cmspro_aiproxy_channels",
+                    "order": 2
+                },
+                {
+                    "title": "模型映射",
+                    "icon": "fa fa-exchange",
+                    "path": "/admin/cmspro/aiproxy/mappings",
+                    "code": "admin_cmspro_aiproxy_mappings",
+                    "order": 3
+                },
+                {
+                    "title": "密钥管理",
+                    "icon": "fa fa-key",
+                    "path": "/admin/cmspro/aiproxy/apikeys",
+                    "code": "admin_cmspro_aiproxy_apikeys",
+                    "order": 4
+                },
+                {
+                    "title": "分组管理",
+                    "icon": "fa fa-navicon",
+                    "path": "/admin/cmspro/aiproxy/groups",
+                    "code": "admin_cmspro_aiproxy_groups",
+                    "order": 5
+                },
+                {
+                    "title": "调用日志",
+                    "icon": "fa fa-file-text",
+                    "path": "/admin/cmspro/aiproxy/logs",
+                    "code": "admin_cmspro_aiproxy_logs",
+                    "order": 6
+                },
+                {
+                    "title": "统计大屏",
+                    "icon": "fa fa-tachometer",
+                    "path": "/admin/cmspro/aiproxy/dashboard",
+                    "code": "admin_cmspro_aiproxy_dashboard",
+                    "order": 7
+                },
+                {
+                    "title": "数据统计",
+                    "icon": "fa fa-bar-chart",
+                    "path": "/admin/cmspro/aiproxy/stats",
+                    "code": "admin_cmspro_aiproxy_stats",
+                    "order": 8
+                },
+                {
+                    "title": "额度管理",
+                    "icon": "fa fa-database",
+                    "path": "/admin/cmspro/aiproxy/quotas",
+                    "code": "admin_cmspro_aiproxy_quotas",
+                    "order": 9
+                },
+                {
+                    "title": "代理设置",
+                    "icon": "fa fa-cog",
+                    "path": "/admin/cmspro/aiproxy/settings",
+                    "code": "admin_cmspro_aiproxy_settings",
+                    "order": 10
+                },
+                {
+                    "title": "用户密钥",
+                    "icon": "fa fa-users",
+                    "path": "/admin/cmspro/aiproxy/user-keys",
+                    "code": "admin_cmspro_aiproxy_user_keys",
+                    "order": 11
+                },
+                {
+                    "title": "接口测试",
+                    "icon": "fa fa-flask",
+                    "path": "/admin/cmspro/aiproxy/test",
+                    "code": "admin_cmspro_aiproxy_test",
+                    "order": 12
+                }
+            ]
+        }
+    ],
+    "user_menus": [
+        {
+            "title": "AI聚合代理",
+            "icon": "fa fa-robot",
+            "path": "/user/cmspro/aiproxy",
+            "code": "user_cmspro_aiproxy",
+            "order": 90,
+            "children": [
+                {
+                    "title": "密钥管理",
+                    "icon": "fa fa-key",
+                    "path": "/user/cmspro/aiproxy/keys",
+                    "code": "user_cmspro_aiproxy_keys",
+                    "order": 1
+                }
+            ]
+        }
+    ],
+    "config_groups": [
+        {
+            "name": "proxy_settings",
+            "title": "代理设置",
+            "items": [
+                {
+                    "name": "api_key",
+                    "title": "代理API密钥",
+                    "type": "password",
+                    "value": "",
+                    "tips": "客户端调用代理API时使用的密钥，留空则不验证"
+                },
+                {
+                    "name": "global_timeout",
+                    "title": "全局超时时间",
+                    "type": "number",
+                    "value": "60",
+                    "tips": "单位：秒，范围1-300"
+                },
+                {
+                    "name": "max_fallback_channels",
+                    "title": "最大降级渠道数",
+                    "type": "number",
+                    "value": "3",
+                    "tips": "请求失败时最多尝试的渠道数量"
+                },
+                {
+                    "name": "log_retention_days",
+                    "title": "日志保留天数",
+                    "type": "number",
+                    "value": "30",
+                    "tips": "超过此天数的日志将自动清理"
+                },
+                {
+                    "name": "key_min_interval",
+                    "title": "Key复用最小间隔",
+                    "type": "number",
+                    "value": "2",
+                    "tips": "单位：秒，范围0-60。多Key渠道同一Key两次调用的最小间隔（如上游限流为每Key每2秒1次则填2），0表示不限制"
+                },
+                {
+                    "name": "max_total_attempts",
+                    "title": "单请求最大尝试次数",
+                    "type": "number",
+                    "value": "6",
+                    "tips": "单个请求跨渠道+跨Key的上游尝试总预算，范围1-20，防止Key数×渠道数的重试风暴"
+                },
+                {
+                    "name": "quota_disable_minutes",
+                    "title": "额度耗尽禁用时长",
+                    "type": "number",
+                    "value": "330",
+                    "tips": "单位：分钟，范围10-1440。429额度耗尽时Key禁用与渠道冷却时长，默认330分钟（5.5小时）对齐上游5小时滚动窗口"
+                },
+                {
+                    "name": "channel_min_interval",
+                    "title": "渠道级最小请求间隔",
+                    "type": "number",
+                    "value": "0",
+                    "tips": "单位：秒，范围0-60。上游按组（渠道内全部Key共享RPM）限流时填写，如组上限30 RPM则填2，间隔未到时跳过该渠道，0表示不限制"
+                },
+                {
+                    "name": "request_rate_limit",
+                    "title": "每分钟请求上限",
+                    "type": "number",
+                    "value": "200",
+                    "tips": "代理接口请求级限流：按客户端密钥（无密钥时按IP）限制每分钟请求数，超限返回429，0表示不限制"
+                },
+                {
+                    "name": "enable_stats",
+                    "title": "启用统计记录",
+                    "type": "switch",
+                    "value": "1",
+                    "tips": "关闭后不记录调用日志和统计数据"
+                },
+                {
+                    "name": "debug_logs",
+                    "title": "调试日志",
+                    "type": "switch",
+                    "value": "0",
+                    "tips": "开启后代理运行过程日志（截断max_tokens、降级、限流冷却等 INFO/WARNING）写入系统日志文件；关闭可避免高频过程日志刷屏。数据库结构化日志与 ERROR 不受影响，排查问题时临时开启"
+                },
+                {
+                    "name": "verify_ssl",
+                    "title": "SSL证书校验",
+                    "type": "select",
+                    "value": "1",
+                    "tips": "生产环境必须开启；本地开发遇到证书问题可临时关闭",
+                    "options": [
+                        {
+                            "value": "1",
+                            "label": "开启（推荐）"
+                        },
+                        {
+                            "value": "0",
+                            "label": "关闭（仅开发环境）"
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "permissions": [
+        {
+            "code": "cmspro.aiproxy.manage",
+            "name": "AI聚合管理"
+        },
+        {
+            "code": "cmspro.aiproxy.category.create",
+            "name": "创建分类"
+        },
+        {
+            "code": "cmspro.aiproxy.category.edit",
+            "name": "编辑分类"
+        },
+        {
+            "code": "cmspro.aiproxy.category.delete",
+            "name": "删除分类"
+        },
+        {
+            "code": "cmspro.aiproxy.channel.create",
+            "name": "创建渠道"
+        },
+        {
+            "code": "cmspro.aiproxy.channel.edit",
+            "name": "编辑渠道"
+        },
+        {
+            "code": "cmspro.aiproxy.channel.delete",
+            "name": "删除渠道"
+        },
+        {
+            "code": "cmspro.aiproxy.mapping.manage",
+            "name": "管理模型映射"
+        },
+        {
+            "code": "cmspro.aiproxy.apikey.manage",
+            "name": "管理密钥"
+        },
+        {
+            "code": "cmspro.aiproxy.group.manage",
+            "name": "管理分组"
+        },
+        {
+            "code": "cmspro.aiproxy.log.view",
+            "name": "查看调用日志"
+        },
+        {
+            "code": "cmspro.aiproxy.stats.view",
+            "name": "查看数据统计"
+        },
+        {
+            "code": "cmspro.aiproxy.quota.manage",
+            "name": "管理额度"
+        },
+        {
+            "code": "cmspro.aiproxy.settings.manage",
+            "name": "管理代理设置"
+        }
+    ]
+}
