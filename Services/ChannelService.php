@@ -63,8 +63,85 @@ class ChannelService
         return ApiResponse::success($this->formatItem($item));
     }
 
+    /**
+     * 渠道必填字段验证
+     *
+     * create 时三个字段全部必填；update 时仅校验请求中出现的字段（支持局部更新），
+     * item 用于 update 场景。返回错误提示文案，通过时返回 null。
+     */
+    private function validateChannelData(array $data, ?Channel $item = null): ?string
+    {
+        $required = [
+            'name' => '渠道名称',
+            'provider' => '供应商',
+            'api_base' => 'API地址',
+        ];
+        foreach ($required as $field => $label) {
+            // create 场景 item 为 null，全部必填；update 场景仅校验请求中携带的字段
+            if ($item !== null && !array_key_exists($field, $data)) {
+                continue;
+            }
+            // 字段出现在请求中时只看请求值（空字符串已被中间件转为 null，同样视为缺失）
+            $value = trim((string) ($data[$field] ?? ''));
+            if ($value === '') {
+                return "{$label}不能为空";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 渠道数据规范化：空值回落，避免 NOT NULL 列被写入 null 触发数据库异常
+     *
+     * 背景：Laravel ConvertEmptyStringsToNull 中间件会把请求中的空字符串转为 null，
+     * 而 upstream_protocol 等列为 NOT NULL（仅设 default），显式写入 null 会绕过默认值直接报错。
+     */
+    private function normalizeChannelData(array $data, ?Channel $item = null): array
+    {
+        // 上游协议留空（「跟随供应商」）时按供应商推断，与 ProtocolResolverService 运行时逻辑一致
+        $protocol = trim((string) ($data['upstream_protocol'] ?? ''));
+        if ($protocol === '') {
+            $provider = trim((string) ($data['provider'] ?? ($item !== null ? $item->provider : '')));
+            $data['upstream_protocol'] = match ($provider) {
+                'gemini' => 'gemini',
+                'anthropic' => 'anthropic',
+                default => 'openai_compatible',
+            };
+        }
+
+        // 字符串列 null 回落为空字符串（ConvertEmptyStringsToNull 转换产物）
+        foreach (['tag', 'remark'] as $field) {
+            if (array_key_exists($field, $data) && $data[$field] === null) {
+                $data[$field] = '';
+            }
+        }
+
+        // 有库默认值的字符串列：空值时移除字段，create 走默认值、update 保留原值
+        foreach (['provider', 'group_name', 'auth_type', 'multi_key_mode'] as $field) {
+            if (array_key_exists($field, $data) && trim((string) $data[$field]) === '') {
+                unset($data[$field]);
+            }
+        }
+
+        // 数值列空值时移除字段，避免 cast 后写入 0 覆盖库默认值
+        foreach (['priority', 'timeout', 'max_retries'] as $field) {
+            if (array_key_exists($field, $data) && ($data[$field] === null || $data[$field] === '')) {
+                unset($data[$field]);
+            }
+        }
+
+        return $data;
+    }
+
     public function create(array $data): array
     {
+        // 必填字段验证，缺失时返回友好错误而非触发数据库异常
+        $error = $this->validateChannelData($data);
+        if ($error !== null) {
+            return ApiResponse::error(40001, $error);
+        }
+        $data = $this->normalizeChannelData($data);
+
         // 提取多Key模式的密钥列表（含备注），不写入 channels 表
         $keys = $data['keys'] ?? null;
         unset($data['keys']);
@@ -98,6 +175,13 @@ class ChannelService
         if (!$item) {
             return ApiResponse::error(50002, '渠道不存在');
         }
+
+        // 必填字段验证（允许局部更新：仅校验请求中出现的字段），缺失时返回友好错误
+        $error = $this->validateChannelData($data, $item);
+        if ($error !== null) {
+            return ApiResponse::error(40001, $error);
+        }
+        $data = $this->normalizeChannelData($data, $item);
 
         // 提取多Key模式的密钥列表（含备注），不写入 channels 表
         $keys = $data['keys'] ?? null;

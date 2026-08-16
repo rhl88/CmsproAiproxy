@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.8.3 | 更新日期：2026-08-16
+> 版本：3.8.4 | 更新日期：2026-08-16
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -1261,3 +1261,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.8.1 | 2026-08-16 | 修复渠道启用与模型映射的循环依赖死锁：渠道启用校验要求 `models` 非空，但该字段无后台填充途径（渠道表单不提交），而映射表单/搜索栏仅加载 `status=1` 的启用渠道——新渠道无法加映射、也无法启用，形成死锁。现「未配置模型」判定放宽为 `models` 为空**且**映射数为 0：① 渠道存在任意映射即视为已绑定模型，允许启用（运行时 Ability 路由未命中自动走映射路由）；② 新增映射的渠道下拉显示全部状态渠道并附加状态标注（如「（未配置模型）」「（已停用）」）；③ 映射列表搜索栏渠道下拉同步取消启用状态过滤 |
 | 3.8.2 | 2026-08-16 | 渠道「可用模型」弹窗上下文能力改为可编辑小文本框：已映射模型的上下文/最大输出渲染为小文本框 + 保存按钮，初始值取自映射 parameter_rules，可手工设置；点击「测试上限」后探测值填入文本框（未探测到的项保留已填值），用户可调整后点「保存」写入映射 parameter_rules（先读取既有规则合并回写，清空文本框视为移除对应配置项，取代原探测后自动保存）；未映射模型探测后点击「映射」创建映射时自动带入文本框当前值 |
 | 3.8.3 | 2026-08-16 | 请求级限流响应头对齐 OpenAI 标准：原自造头 `X-RateLimit-Limit`/`X-RateLimit-Remaining`（IETF 草案风格）改为官方头 `x-ratelimit-limit-requests`/`x-ratelimit-remaining-requests`，并新增 `x-ratelimit-reset-requests`（窗口重置剩余秒数，如 `59s`）；429 响应保留 `Retry-After` 且 reset 与其一致。官方 SDK（openai-python/openai-node）依赖这些头做 429 自动退避重试。系统仅做请求级（RPM）限流，Token 级（TPM）头不返回，避免虚假配额信息 |
+| 3.8.4 | 2026-08-16 | 修复渠道创建/更新接口空字段触发 500（SQLSTATE[23000] upstream_protocol cannot be null）：根因为 Laravel ConvertEmptyStringsToNull 中间件把空字符串转为 null 后，Eloquent 显式向 NOT NULL 列（仅设 default）写入 null 绕过默认值。渠道服务层（create/update）新增必填验证与空值规范化：① 名称/供应商/API地址缺失返回 40001 友好提示（如「供应商不能为空」），不再触发数据库异常；② 上游协议留空（「跟随供应商」）按供应商自动推断写入（gemini→gemini、anthropic→anthropic、其余→openai_compatible），与运行时 ProtocolResolver 逻辑一致；③ tag/remark null 回落空字符串，数值/枚举空值回落库默认。测试基类表结构同步补齐协议扩展列 |

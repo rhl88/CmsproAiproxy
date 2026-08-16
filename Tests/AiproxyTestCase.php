@@ -93,9 +93,16 @@ abstract class AiproxyTestCase extends TestCase
                 $table->bigIncrements('id');
                 $table->string('name', 100);
                 $table->string('provider', 50)->default('');
-                $table->string('upstream_protocol', 50)->nullable();
+                $table->string('upstream_protocol', 50)->default('openai_compatible');
                 $table->string('api_base', 500)->default('');
                 $table->text('api_key')->nullable();
+                // 协议扩展列（对齐 2026_06_28_000012 迁移最终结构，生产列 NOT NULL + default）
+                $table->string('auth_type', 50)->default('bearer');
+                $table->json('auth_config')->nullable();
+                $table->json('headers_config')->nullable();
+                $table->json('endpoint_config')->nullable();
+                $table->json('protocol_config')->nullable();
+                $table->json('discover_models_config')->nullable();
                 $table->text('models')->default('[]');
                 $table->integer('priority')->default(0);
                 $table->integer('weight')->default(1);
@@ -107,6 +114,7 @@ abstract class AiproxyTestCase extends TestCase
                 $table->integer('multi_key_polling_index')->default(0);
                 $table->string('group_name', 64)->default('default');
                 $table->string('tag', 128)->nullable();
+                $table->string('remark', 500)->nullable();
                 $table->unsignedTinyInteger('auto_ban')->default(1);
                 $table->unsignedTinyInteger('circuit_state')->default(2);
                 $table->unsignedInteger('consecutive_failures')->default(0);
