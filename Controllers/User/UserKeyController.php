@@ -44,18 +44,31 @@ class UserKeyController extends Controller
     }
 
     /**
-     * 检查当前用户是否属于允许申请密钥的用户组
-     * 配置为空时不限制；非空时仅所选用户组的用户可申请
+     * 当前用户是否属于允许申请密钥的用户组
+     * 未配置任何用户组时不允许申请；配置后仅所选用户组的用户可申请
+     */
+    protected function isGroupAllowed(): bool
+    {
+        $allowedIds = array_filter(explode(',', (string) ConfigItem::where('code', 'app_cmspro_aiproxy_user_key_groups')->value('value')));
+        if (empty($allowedIds)) {
+            return false;
+        }
+
+        $groupId = (int) ($this->user()->group_id ?? 0);
+        return in_array($groupId, array_map('intval', $allowedIds), true);
+    }
+
+    /**
+     * 校验当前用户是否属于允许申请密钥的用户组
      */
     protected function checkGroupAllowed(): ?array
     {
         $allowedIds = array_filter(explode(',', (string) ConfigItem::where('code', 'app_cmspro_aiproxy_user_key_groups')->value('value')));
         if (empty($allowedIds)) {
-            return null;
+            return ApiResponse::error(50004, '管理员未配置允许申请密钥的用户组，暂不可申请');
         }
 
-        $groupId = (int) ($this->user()->group_id ?? 0);
-        if (!in_array($groupId, array_map('intval', $allowedIds), true)) {
+        if (!$this->isGroupAllowed()) {
             return ApiResponse::error(50004, '你所在的用户组不允许自助申请密钥，请联系管理员');
         }
         return null;
@@ -77,7 +90,11 @@ class UserKeyController extends Controller
 
         $items->through(fn ($item) => $this->formatItem($item));
 
-        return ApiResponse::paginate($items);
+        $result = ApiResponse::paginate($items);
+        // 附加可申请标志：前端据此控制「申请密钥」入口显隐
+        $result['data']['can_create'] = $this->isGroupAllowed();
+
+        return $result;
     }
 
     /**

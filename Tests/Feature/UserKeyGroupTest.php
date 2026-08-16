@@ -16,8 +16,9 @@ use Illuminate\Support\Facades\Schema;
  * 覆盖：
  * - 代理设置「允许申请用户组」配置的保存（数组转逗号分隔）与回显（含用户组选项）
  * - POST /api/user/cmspro/aiproxy/keys：
- *   - 未配置用户组时不限制，任意用户可申请
+ *   - 未配置用户组时全员拒绝申请（未勾选任何组 = 不开放）
  *   - 配置用户组后仅同组用户可申请，其他组 / 无所属组用户被拒绝
+ * - GET /api/user/cmspro/aiproxy/keys：返回 can_create 标志供前端控制申请入口
  */
 class UserKeyGroupTest extends AiproxyTestCase
 {
@@ -178,15 +179,50 @@ class UserKeyGroupTest extends AiproxyTestCase
         );
     }
 
-    public function test_未配置用户组时不限制申请(): void
+    public function test_未配置用户组时拒绝申请(): void
     {
         $this->loginAsUser(0);
 
         $this->postJson('/api/user/cmspro/aiproxy/keys', ['name' => '我的密钥'])
             ->assertOk()
-            ->assertJsonPath('code', 0);
+            ->assertJsonPath('code', 50004);
 
-        $this->assertDatabaseCount('app_cmspro_aiproxy_api_keys', 1);
+        $this->assertDatabaseCount('app_cmspro_aiproxy_api_keys', 0);
+    }
+
+    public function test_列表接口未配置组时返回不可申请标志(): void
+    {
+        $this->loginAsUser(0);
+
+        $this->getJson('/api/user/cmspro/aiproxy/keys')
+            ->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.can_create', false);
+    }
+
+    public function test_列表接口同组用户返回可申请标志(): void
+    {
+        $group = $this->makeGroup('VIP组', 'vip');
+        $this->setAllowedGroups((string) $group->id);
+        $this->loginAsUser($group->id);
+
+        $this->getJson('/api/user/cmspro/aiproxy/keys')
+            ->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.can_create', true);
+    }
+
+    public function test_列表接口其他组用户返回不可申请标志(): void
+    {
+        $vip = $this->makeGroup('VIP组', 'vip');
+        $normal = $this->makeGroup('普通组', 'normal');
+        $this->setAllowedGroups((string) $vip->id);
+        $this->loginAsUser($normal->id);
+
+        $this->getJson('/api/user/cmspro/aiproxy/keys')
+            ->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.can_create', false);
     }
 
     public function test_配置用户组后同组用户可申请(): void

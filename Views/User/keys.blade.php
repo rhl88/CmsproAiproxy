@@ -190,6 +190,9 @@ layui.use(['jquery', 'layer', 'form'], function() {
         });
     }
 
+    // 当前用户是否可申请密钥（由列表接口返回，用户组不在允许范围时为 false）
+    var canCreate = true;
+
     // 加载密钥列表
     function loadKeys() {
         $.ajax({
@@ -198,6 +201,12 @@ layui.use(['jquery', 'layer', 'form'], function() {
             dataType: 'json',
             success: function(res) {
                 if (res.code === 0 && res.data) {
+                    canCreate = res.data.can_create !== false;
+                    if (!canCreate) {
+                        $('#btn-create-key').hide();
+                    } else {
+                        $('#btn-create-key').show();
+                    }
                     renderKeys(res.data.items || [], res.data.pagination);
                 } else if (res.code === 50001) {
                     // 用户端密钥管理未开启
@@ -227,7 +236,9 @@ layui.use(['jquery', 'layer', 'form'], function() {
             container.html(
                 '<div class="empty-state">' +
                 '<i class="fa fa-key"></i>' +
-                '<p>暂无密钥，点击右上角「申请密钥」创建</p>' +
+                (canCreate
+                    ? '<p>暂无密钥，点击右上角「申请密钥」创建</p>'
+                    : '<p>你所在的用户组暂无申请权限，请联系管理员</p>') +
                 '</div>'
             );
             return;
@@ -388,6 +399,12 @@ layui.use(['jquery', 'layer', 'form'], function() {
 
     // 申请密钥
     $('#btn-create-key').on('click', function() {
+        // 用户组无申请权限时拦截（正常情况下按钮已隐藏，此处为兜底）
+        if (!canCreate) {
+            layer.msg('你所在的用户组暂无申请权限，请联系管理员', { icon: 2, time: 2000 });
+            return;
+        }
+
         // 重置表单
         $('input[name="name"]').val('');
         $('input[name="group_name"]').val('');

@@ -74,10 +74,10 @@ AI 模型聚合代理应用提供多协议 AI API 代理接口，同时兼容 Op
 | 启用统计记录 | switch | 开启 | 是否记录请求日志和统计数据 |
 | SSL 证书校验 | select | 开启 | 生产环境必须开启；本地开发遇证书问题可临时关闭 |
 | 允许用户自助申请密钥 | switch | 关闭 | 开启后用户端登录用户可自助申请和管理 API 密钥（开启后下方才显示「允许申请用户组」「用户最大密钥数」两项） |
-| 允许申请用户组 | checkbox | 空 | 勾选后仅所选用户组的用户可申请密钥；不勾选任何组表示不限制 |
+| 允许申请用户组 | checkbox | 空 | 勾选后仅所选用户组的用户可申请密钥；不勾选任何组时所有用户均不可申请（密钥列表接口返回 `can_create=false`，用户端隐藏「申请密钥」按钮） |
 | 用户最大密钥数 | number | 5 | 每个用户最多可创建的密钥数量（范围 1-100） |
 
-> **说明**：以上配置项存储于系统 `config_items` 表（code 前缀 `app_cmspro_aiproxy_`）。其中「允许用户自助申请密钥」开关同时控制用户端菜单的显隐；「允许申请用户组」以逗号分隔的用户组 ID 存储（`user_key_groups`），申请密钥时校验用户所属组，不在允许列表内的用户申请返回错误 50004。
+> **说明**：以上配置项存储于系统 `config_items` 表（code 前缀 `app_cmspro_aiproxy_`）。其中「允许用户自助申请密钥」开关同时控制用户端菜单的显隐；「允许申请用户组」以逗号分隔的用户组 ID 存储（`user_key_groups`），申请密钥时校验用户所属组：未配置任何组或用户不在允许列表内均返回错误 50004；密钥列表接口返回 `can_create` 标志（true/false），用户端据此显隐「申请密钥」按钮。
 
 ### 2.3 供应商说明
 
@@ -1274,3 +1274,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.11.0 | 2026-08-16 | ① 接口测试页支持 Cline 协议：测试页（testChat/testConnection）为独立调试链路，此前协议枚举仅 openai/gemini/anthropic 且手工构造请求不走 Adapter 体系，选 Cline 渠道对话仍 403、获取模型仍 404。现协议下拉新增 Cline 选项，三处支持：对话请求附加产品标识头（复用 ClineAdapter::PRODUCT_HEADERS 公共常量，与主链路同源不漂移）、模型列表改走 /ai/cline/recommended-models 端点、响应解析支持 recommended/free/clinePass/clineCloud 分组结构。② 渠道列表新增「额度」列（策略列右侧）：显示该渠道已配置的额度条数（quotas_count），点击数量弹层展示额度明细（具体模型、额度类型徽章、上限/已用/剩余、使用率进度条、重置规则说明），复用额度列表接口按 channel_id 过滤。测试：ClineAdapterTest 增 3 用例（测试页标识头/端点/分组解析）、新增 ChannelQuotaCountTest 2 用例（额度数量统计、按渠道过滤），全量 130 测试/434 断言通过 |
 | 3.12.0 | 2026-08-16 | 400 错误纳入降级链（无障碍转移）：此前 shouldFallback 把 400 硬编码为"客户端参数错误不降级、直接返回错误"，对话即中断（实测 tokenrhythm.studio 等中转渠道自身故障即返回 400 Bad Request，参数本身无误；且不同渠道对同一模型参数支持不同，A 渠道 400 的请求 B 渠道可能成功）。对齐 CmsproClineproxy 多账号"尽量切换不中断"策略：删除 shouldFallback 不可降级分支（所有上游错误均可降级），400 与 404 同等处理——跳过同渠道 Key 切换直接降级下一渠道（400 与 Key 无关，同渠道 Key 池共享同一上游入口），不禁用 Key、不熔断渠道（渠道熔断仍由连续失败计数决定）。全局尝试预算（max_total_attempts）与降级渠道上限（max_fallback_channels）兜底：若真是客户端参数错误，试完候选渠道后仍返回错误，浪费可控。测试：新增 BadRequestFallbackTest 2 用例，全量 132 测试/439 断言通过 |
 | 3.12.1 | 2026-08-16 | 修复新建渠道 Key 被禁用落库导致映射测试 401：syncChannelKeys 此前让新增 Key 继承渠道生命周期状态（$channel->status == 1 ? 1 : 0），而新建渠道初始 status=2（未配置模型），按「新建渠道→配置Key→添加映射→启用」流程操作时 Key 全部以 status=0 禁用落库；渠道启用前点「映射」测试，getNextEnabledKey 取不到可用 Key，getApiKey 返回空串，以空 Bearer 请求上游报 401 Invalid token（实测渠道 120：两个 Key reason/disabled_time/last_used 全空但 status=0，测试页手填同 Key 却成功）。修复：新增 Key（单 Key 与多 Key 两处）默认 status=1——Key 的 status 表达 Key 自身健康度（运行期由限流/quota 机制禁用/恢复），不继承渠道生命周期状态，渠道级调度控制由渠道状态与熔断器负责；已存在 Key 的运行状态差量保留不受影响。数据修复：恢复全库 status=0 且 disabled_reason 为空的受害 Key（自动禁用必写 reason，reason 为空即本 bug 受害者），共渠道 120 两个 Key。端到端验证：渠道 120 映射测试连接成功并获取 3 个模型（gpt-5.5/gpt-5.6-sol/gpt-5.6-terra）。测试：新增 NewKeyDefaultStatusTest 3 用例（未启用渠道多Key/单Key默认启用、已存在Key保留运行状态），全量 135 测试/447 断言通过 |
+| 3.12.2 | 2026-08-16 | 用户密钥申请权限语义收紧：「允许申请用户组」未勾选任何组时由"不限制（全员可申请）"改为"全员不可申请"，未配置组或用户组不在允许列表内的申请均返回 50004（提示文案区分两种场景）；密钥列表接口（GET /api/user/cmspro/aiproxy/keys）data 附加 can_create 标志（true/false），用户端密钥页据此显隐「申请密钥」按钮——无权限时按钮隐藏、空列表提示"你所在的用户组暂无申请权限"（已有密钥的查看/启停/删除不受影响，仅创建受限）；设置页与文档同步更新文案。测试：UserKeyGroupTest 新增 3 用例（未配置组拒绝、can_create 三态），全量 138 测试/456 断言通过 |

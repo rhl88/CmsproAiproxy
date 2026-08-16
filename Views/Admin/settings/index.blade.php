@@ -142,7 +142,7 @@
                         <div class="settings-item user-key-extra" style="display:none;">
                             <label class="item-label">允许申请用户组</label>
                             <div id="userKeyGroupBox" style="display:inline-block;vertical-align:top;max-width:600px;line-height:2.2;"></div>
-                            <div class="item-tips">勾选后仅所选用户组的用户可申请密钥；不勾选任何组表示不限制</div>
+                            <div class="item-tips">勾选后仅所选用户组的用户可申请密钥；不勾选任何组时，所有用户均不可申请</div>
                         </div>
 
                         <div class="settings-item user-key-extra" style="display:none;">
