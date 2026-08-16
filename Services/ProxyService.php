@@ -29,6 +29,12 @@ use Illuminate\Support\Str;
 class ProxyService
 {
     /**
+     * 429 降级链单次退避上限（秒）：上游短时过载（秒级~十秒级自愈）时，
+     * 渠道间递增等待（1s/2s/3s...）避免零退避快速打穿全部渠道
+     */
+    protected const MAX_RATE_LIMIT_BACKOFF_SECONDS = 5;
+
+    /**
      * 调试日志开关缓存（请求级，避免多条过程日志重复查库）
      */
     protected ?bool $debugLogsEnabled = null;
@@ -93,6 +99,9 @@ class ProxyService
         $attempted = 0;
         $lastError = null;
         $isFallback = false;
+        // 429 短时抖动挂起退避：上游 429 降级后暂不等待，直到确定要向下一可用渠道发请求时再递增等待，
+        // 避免对"后续渠道全部冷却/无 Key"的无效场景空等
+        $pendingRateLimitBackoff = 0;
         $circuitBreaker = app(CircuitBreakerService::class);
         $keyService = app(ChannelKeyService::class);
 
@@ -150,6 +159,21 @@ class ProxyService
                 $lastError = new \RuntimeException($quotaResult['reason']);
                 $isFallback = true;
                 continue;
+            }
+
+            // ===== 429 降级退避 =====
+            // 前序渠道因 429 降级时，在确定要向当前渠道发请求后按递增秒数等待，
+            // 让上游短限流窗口（秒级~十秒级）过去再尝试，提高降级成功率
+            if ($pendingRateLimitBackoff > 0) {
+                $backoffSeconds = $this->getRateLimitBackoffSeconds($pendingRateLimitBackoff);
+                $this->debugLog('warning', 'AI代理429降级退避等待', [
+                    'model' => $model,
+                    'channel' => $channel->name,
+                    'backoff_seconds' => $backoffSeconds,
+                    'rate_limit_fallbacks' => $pendingRateLimitBackoff,
+                ]);
+                sleep($backoffSeconds);
+                $pendingRateLimitBackoff = 0;
             }
 
             // ===== Key 级降级循环 =====
@@ -410,6 +434,9 @@ class ProxyService
                                 'error' => $e->getMessage(),
                             ]);
                         }
+                        // 挂起递增退避：sensenova 等上游的 429 常为平台短时过载（秒级~十秒级自愈），
+                        // 零退避降级会在数秒内打穿全部候选渠道放大为"所有渠道均不可用"
+                        $pendingRateLimitBackoff++;
                         $channelFailed = true;
                         $lastError = $e;
                         $isFallback = true;
@@ -1249,6 +1276,22 @@ class ProxyService
     protected function getMaxTotalAttempts(): int
     {
         return max(1, (int) $this->getConfig('max_total_attempts', 6));
+    }
+
+    /**
+     * 计算 429 降级退避秒数：随连续 429 降级次数线性递增（1s/2s/3s...），封顶 5 秒
+     *
+     * 背景：sensenova 等上游的 429 常为平台短时过载（秒级~十秒级自愈），零退避降级
+     * 会在数秒内打穿全部候选渠道，把上游短抖动放大为"所有渠道均不可用"终态失败。
+     * 0 次（无 429 降级）返回 0，对正常请求零影响。
+     */
+    protected function getRateLimitBackoffSeconds(int $rateLimitFallbacks): int
+    {
+        if ($rateLimitFallbacks <= 0) {
+            return 0;
+        }
+
+        return min($rateLimitFallbacks, self::MAX_RATE_LIMIT_BACKOFF_SECONDS);
     }
 
     /**

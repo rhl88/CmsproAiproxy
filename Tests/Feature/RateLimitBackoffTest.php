@@ -2,82 +2,60 @@
 
 namespace App\Apps\CmsproAiproxy\Tests\Feature;
 
-use App\Apps\CmsproAiproxy\Models\Channel;
-use App\Apps\CmsproAiproxy\Services\CircuitBreakerService;
+use App\Apps\CmsproAiproxy\Services\ProxyService;
 use App\Apps\CmsproAiproxy\Tests\AiproxyTestCase;
-use Illuminate\Support\Carbon;
 
 /**
- * 渠道级限流冷却（429 rate_limit 背压）测试
+ * 429 降级链退避回归测试
  *
- * 覆盖 CircuitBreakerService 的渠道级限流冷却行为：
- * - markRateLimited 标记渠道限流冷却
- * - isRateLimited 冷却期内返回 true
- * - isRateLimited 冷却结束后自动清除（惰性恢复）
- * - recordSuccess 成功清零冷却标记
+ * 背景：sensenova 上游存在短时过载（429 + 过载响应体，秒级~十秒级自愈），
+ * 原降级链零退避（渠道间仅隔约 0.8s），5 秒内打穿全部 6 个渠道并返回
+ * "所有渠道均不可用"，把上游短抖动放大成终态失败。
  *
- * 背景：上游对渠道的 429 rate_limit 是"渠道级共享限流"（同渠道所有 Key 同时被限），
- * 逐个切换 Key 重试只会制造海量无效 429 请求与失败日志。渠道级冷却期内跳过该渠道。
+ * 修复：429 rate_limit 降级时挂起递增退避（1s/2s/3s...上限 5s），
+ * 在下一渠道真正发起上游请求前等待，让上游短限流窗口过去。
  */
 class RateLimitBackoffTest extends AiproxyTestCase
 {
     /**
-     * 默认冷却时长标记与检测
+     * 退避秒数随 429 连续降级次数递增（1→1s、2→2s...），让上游短窗口过期
      */
-    public function test_标记冷却并检测(): void
+    public function test_退避秒数按连续429降级次数递增(): void
     {
-        $channel = $this->createChannel('渠道A');
-        $service = new CircuitBreakerService();
+        $service = new ProxyService();
 
-        $this->assertFalse($service->isRateLimited($channel));
-        $service->markRateLimited($channel);
-        $this->assertTrue($service->isRateLimited($channel));
+        $this->assertSame(1, $this->invoke($service, 'getRateLimitBackoffSeconds', [1]));
+        $this->assertSame(2, $this->invoke($service, 'getRateLimitBackoffSeconds', [2]));
+        $this->assertSame(3, $this->invoke($service, 'getRateLimitBackoffSeconds', [3]));
+        $this->assertSame(4, $this->invoke($service, 'getRateLimitBackoffSeconds', [4]));
     }
 
     /**
-     * 冷却过期后自动清除（惰性恢复）
+     * 退避封顶 5 秒：避免极端多渠道场景下单请求累计等待过长
      */
-    public function test_冷却过期自动恢复(): void
+    public function test_退避秒数封顶5秒(): void
     {
-        $channel = $this->createChannel('渠道A');
-        $service = new CircuitBreakerService();
+        $service = new ProxyService();
 
-        $service->markRateLimited($channel, 60);
-        $channel->update(['rate_limited_until' => now()->subSeconds(1)]);
-
-        $this->assertFalse($service->isRateLimited($channel));
-        $this->assertNull($channel->refresh()->rate_limited_until);
+        $this->assertSame(5, $this->invoke($service, 'getRateLimitBackoffSeconds', [5]));
+        $this->assertSame(5, $this->invoke($service, 'getRateLimitBackoffSeconds', [6]));
+        $this->assertSame(5, $this->invoke($service, 'getRateLimitBackoffSeconds', [99]));
     }
 
     /**
-     * 成功记录清除冷却标记
+     * 无 429 降级（0 次）时退避为 0，正常请求零影响
      */
-    public function test_成功清除冷却标记(): void
+    public function test_无429降级时退避为零(): void
     {
-        $channel = $this->createChannel('渠道A');
-        $service = new CircuitBreakerService();
+        $service = new ProxyService();
 
-        $service->markRateLimited($channel, 60);
-        $app = app();
-        $ref = new \ReflectionMethod(CircuitBreakerService::class, 'recordSuccess');
-        $ref->setAccessible(true);
-        $ref->invoke($service, $channel);
-
-        $this->assertNull($channel->refresh()->rate_limited_until);
+        $this->assertSame(0, $this->invoke($service, 'getRateLimitBackoffSeconds', [0]));
     }
 
-    // ---------- 数据构造 ----------
-
-    protected function createChannel(string $name, int $status = 1): Channel
+    protected function invoke(object $object, string $method, array $args = []): mixed
     {
-        return Channel::create([
-            'name' => $name,
-            'provider' => 'custom',
-            'api_base' => 'http://127.0.0.1:1/v1',
-            'api_key' => 'sk-test',
-            'status' => $status,
-            'group_name' => 'default',
-            'timeout' => 3,
-        ]);
+        $ref = new \ReflectionMethod($object, $method);
+
+        return $ref->invokeArgs($object, $args);
     }
 }

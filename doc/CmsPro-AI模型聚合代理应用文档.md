@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.8.4 | 更新日期：2026-08-16
+> 版本：3.8.5 | 更新日期：2026-08-16
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -1262,3 +1262,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.8.2 | 2026-08-16 | 渠道「可用模型」弹窗上下文能力改为可编辑小文本框：已映射模型的上下文/最大输出渲染为小文本框 + 保存按钮，初始值取自映射 parameter_rules，可手工设置；点击「测试上限」后探测值填入文本框（未探测到的项保留已填值），用户可调整后点「保存」写入映射 parameter_rules（先读取既有规则合并回写，清空文本框视为移除对应配置项，取代原探测后自动保存）；未映射模型探测后点击「映射」创建映射时自动带入文本框当前值 |
 | 3.8.3 | 2026-08-16 | 请求级限流响应头对齐 OpenAI 标准：原自造头 `X-RateLimit-Limit`/`X-RateLimit-Remaining`（IETF 草案风格）改为官方头 `x-ratelimit-limit-requests`/`x-ratelimit-remaining-requests`，并新增 `x-ratelimit-reset-requests`（窗口重置剩余秒数，如 `59s`）；429 响应保留 `Retry-After` 且 reset 与其一致。官方 SDK（openai-python/openai-node）依赖这些头做 429 自动退避重试。系统仅做请求级（RPM）限流，Token 级（TPM）头不返回，避免虚假配额信息 |
 | 3.8.4 | 2026-08-16 | 修复渠道创建/更新接口空字段触发 500（SQLSTATE[23000] upstream_protocol cannot be null）：根因为 Laravel ConvertEmptyStringsToNull 中间件把空字符串转为 null 后，Eloquent 显式向 NOT NULL 列（仅设 default）写入 null 绕过默认值。渠道服务层（create/update）新增必填验证与空值规范化：① 名称/供应商/API地址缺失返回 40001 友好提示（如「供应商不能为空」），不再触发数据库异常；② 上游协议留空（「跟随供应商」）按供应商自动推断写入（gemini→gemini、anthropic→anthropic、其余→openai_compatible），与运行时 ProtocolResolver 逻辑一致；③ tag/remark null 回落空字符串，数值/枚举空值回落库默认。测试基类表结构同步补齐协议扩展列 |
+| 3.8.5 | 2026-08-16 | 新增 429 降级链递增退避：sensenova 等上游短时过载（429 + 过载响应体，秒级~十秒级自愈）时，原降级链零退避（渠道间仅约 0.8s）会在 5 秒内打穿全部候选渠道，把上游短抖动放大为「所有渠道均不可用」终态失败（实测 24h 成功量 151 次远未触达组配额、Key 全存活，8 分钟后上游自愈）。现 429 rate_limit 降级采用挂起递增退避：确定要向下一可用渠道发请求前按连续 429 次数线性递增等待（1s/2s/3s...封顶 5s），后续渠道全部冷却/无 Key 时不空等；无 429 降级时零等待，正常请求不受影响 |
