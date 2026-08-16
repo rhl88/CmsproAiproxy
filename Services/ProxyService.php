@@ -4,6 +4,7 @@ namespace App\Apps\CmsproAiproxy\Services;
 
 use App\Apps\CmsproAiproxy\Adapters\AnthropicAdapter;
 use App\Apps\CmsproAiproxy\Adapters\BaseAdapter;
+use App\Apps\CmsproAiproxy\Adapters\ClineAdapter;
 use App\Apps\CmsproAiproxy\Adapters\GeminiAdapter;
 use App\Apps\CmsproAiproxy\Adapters\OpenAICompatibleAdapter;
 use App\Apps\CmsproAiproxy\Models\ApiKey;
@@ -639,6 +640,7 @@ class ProxyService
         return match ($protocolCode) {
             'gemini' => new GeminiAdapter($channel),
             'anthropic' => new AnthropicAdapter($channel),
+            'cline' => new ClineAdapter($channel),
             default => new OpenAICompatibleAdapter($channel),
         };
     }

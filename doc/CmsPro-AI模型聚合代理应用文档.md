@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.9.0 | 更新日期：2026-08-16
+> 版本：3.10.0 | 更新日期：2026-08-16
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -90,11 +90,14 @@ AI 模型聚合代理应用提供多协议 AI API 代理接口，同时兼容 Op
 | Groq | `groq` | 免费高速推理 | `https://api.groq.com/openai/v1` |
 | Together | `together` | 免费额度 | `https://api.together.xyz/v1` |
 | OpenRouter | `openrouter` | 聚合多模型 | `https://openrouter.ai/api/v1` |
+| Cline | `cline` | 聚合多模型，含免费模型 | `https://api.cline.bot/api/v1` |
 | Gemini | `gemini` | Google | `https://generativelanguage.googleapis.com/v1beta` |
 | Anthropic | `anthropic` | Anthropic | `https://api.anthropic.com/v1` |
 | 自定义 | `custom` | 任意 OpenAI 兼容端点 | 需手动填写 |
 
 > 渠道的 `provider` 字段用于前端展示和默认 API 地址填充。实际出站协议由 `upstream_protocol` 字段决定，支持 `openai_compatible`、`gemini`、`anthropic` 三种，留空时自动根据 `provider` 判断。
+>
+> **Cline 特殊说明**：Cline API 基于 OpenAI 兼容协议，但对话与模型列表请求必须携带产品标识头（`X-CLIENT-TYPE: cline-sdk` 等），否则受限模型（如 `deepseek/deepseek-v4-flash`）返回 403「only available via Cline product surfaces」。因此 `provider=cline` 的渠道始终强制分发到 `ClineAdapter`（显式设置 `upstream_protocol` 也不覆盖），自动附加产品标识头。其模型列表端点为 `/ai/cline/recommended-models`（分组结构：recommended/free/clinePass），非流式响应外层包 `{"data": {...}}` 由适配器自动解包。产品标识头版本号可通过渠道「自定义 Header」覆盖（如 `{"X-CLIENT-VERSION":"4.2.0"}`）。
 
 ### 2.4 渠道协议配置
 
@@ -711,13 +714,14 @@ $suggestions = $service->suggestMappings($models, $categories);
 
 ### 7.6 适配器
 
-系统提供三种适配器，按 `upstream_protocol` 自动选择：
+系统提供四种适配器，按 `upstream_protocol` 自动选择（`provider=cline` 强制走 ClineAdapter）：
 
 | 适配器 | 适用协议 | 说明 |
 |--------|---------|------|
 | OpenAICompatibleAdapter | openai_compatible | 兼容 OpenAI 格式的供应商 |
 | GeminiAdapter | gemini | Google Gemini 原生格式 |
 | AnthropicAdapter | anthropic | Anthropic Messages 原生格式 |
+| ClineAdapter | cline | Cline 供应商专用：自动附加产品标识头、解包非流式 data 外层、解析分组模型列表 |
 
 每种适配器负责：
 - API 请求格式转换（`OutboundProtocol`）
@@ -1266,3 +1270,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.8.6 | 2026-08-16 | 修复多 Key 渠道密钥被意外清空（实测渠道 117）：任意一次不携带 keys 字段的渠道更新（或 keys=null）会触发 syncChannelKeys 按「主表 api_key 换行分割」同步，而多 Key 渠道主表 api_key 恒为空 → 得到空列表 → 差量删除全部现有 Key。现多 Key 渠道更新未携带 keys 且主表 api_key 为空时跳过同步（保留现有 Key）；显式 keys=[] 仍为合法清空；主表 api_key 非空时保留原分割逻辑（兼容单Key→多Key 切换与 channel_keys 空表兜底）。同版本修复测试对话页密钥填充 [object Object]：渠道详情返回的 keys 为 {key, remark} 对象数组，测试页直接取 ch.keys[0] 填充导致，现取 keys[0].key（兼容旧字符串数据） |
 | 3.8.7 | 2026-08-16 | 新增免 Key 渠道支持（实测渠道 116 Kilo）：部分上游（如 Kilo 免费 gateway）按 IP 认证无需 API Key，此前 ProxyService 预检 getEnabledKeyCount 把「单 Key 模式 api_key 为空」判为 0 可用 Key 直接跳过渠道，最终报「所有渠道均不可用: 渠道没有可用的API密钥」——而 BaseAdapter 层本就支持空 Key（不附加 Authorization 头）。现单 Key 模式 api_key 为空视为免 Key 渠道（1 个匿名槽位）：预检放行、getNextEnabledKey 返回空 Key 无错误、请求不带鉴权头正常发出，健康因子也不再因此判 0（僵尸渠道）。多 Key 渠道 keys 全空/全禁用仍判 0 可用（配置错误语义不变） |
 | 3.9.0 | 2026-08-16 | 新增渠道动态优先级（设置页「动态优先级」开关，默认关闭）：每小时按近 1 小时使用情况自动调整渠道 priority——成功率 <90% 或均耗时 >15s 视为表现差降 2（下限 base-30），成功率 ≥98% 且均耗时 ≤8s 视为表现好升 1（回升至基线为止，降快升慢让故障渠道尽快让位）；新增 base_priority 基线字段锚定手工配置（渠道创建/手工编辑优先级时同步更新，存量渠道迁移回填），保证慢渠道恢复后能逐轮升回原位、人工配置始终是调整锚点；窗口内样本 <5 不调整，窗口外日志不统计；调整后自动同步 Ability 路由表。统计口径：logs 表 status IN (1,2) 计成功（2=降级成功） |
+| 3.10.0 | 2026-08-16 | 新增 Cline 供应商支持（provider=cline，默认地址 https://api.cline.bot/api/v1）：Cline API 基于 OpenAI 兼容协议但存在三点差异——① 对话与模型列表请求必须携带产品标识头（X-CLIENT-TYPE: cline-sdk 等），否则受限模型（如 deepseek/deepseek-v4-flash）返回 403「only available via Cline product surfaces」（实测复现：裸调 403、带头 200）；② 无标准 /models 端点（404），模型列表在 /ai/cline/recommended-models（recommended/free/clinePass 分组结构）；③ 非流式响应外层包 {"data":{...}}。新增 ClineAdapter（继承 OpenAICompatibleAdapter）：自动附加产品标识头（版本号可经渠道自定义 Header 覆盖）、解包非流式 data 外层、解析分组模型列表（分组名写入 type 字段区分免费/付费）；provider=cline 强制分发 ClineAdapter（显式 upstream_protocol 不覆盖）。同时修复通用缺陷：BaseAdapter::createClient 此前未应用渠道 headers_config（表单字段存在但实际请求不生效），现请求头合并顺序为基础头 < extraHeaders() < 渠道自定义 Header（所有适配器生效）。流式响应为标准 OpenAI 格式无需适配（含 delta.reasoning 思考流与末尾 usage）。测试：ClineAdapterTest 11 用例（分发优先级、标识头、Header 覆盖、data 解包、分组解析、脏数据、端到端分发），全量 125 测试/417 断言通过；真实渠道 118 端到端验证 deepseek/deepseek-v4-flash 对话成功 |

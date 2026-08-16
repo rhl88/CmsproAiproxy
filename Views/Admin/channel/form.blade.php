@@ -41,6 +41,7 @@
                             <option value="groq">Groq</option>
                             <option value="together">Together</option>
                             <option value="openrouter">OpenRouter</option>
+                            <option value="cline">Cline</option>
                             <option value="gemini">Gemini</option>
                             <option value="anthropic">Anthropic</option>
                             <option value="custom">自定义</option>
@@ -245,6 +246,7 @@ layui.use(['form', 'layer', 'jquery'], function() {
         groq: 'https://api.groq.com/openai/v1',
         together: 'https://api.together.xyz/v1',
         openrouter: 'https://openrouter.ai/api/v1',
+        cline: 'https://api.cline.bot/api/v1',
         gemini: 'https://generativelanguage.googleapis.com/v1beta',
         anthropic: 'https://api.anthropic.com/v1',
         custom: ''

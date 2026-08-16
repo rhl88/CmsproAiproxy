@@ -147,8 +147,18 @@ abstract class BaseAdapter implements UpstreamProtocolInterface
     }
 
     /**
+     * 子类可覆写的额外请求头钩子
+     * 用于供应商特殊标识（如 Cline 的 X-CLIENT-TYPE 产品标识头）
+     */
+    protected function extraHeaders(): array
+    {
+        return [];
+    }
+
+    /**
      * 创建Guzzle HTTP客户端
      * 免密钥渠道（api_key 为空）不附加 Authorization 头，适配免密钥上游接口
+     * 请求头合并顺序：基础头 < extraHeaders() < 渠道 headers_config（用户自定义优先级最高）
      */
     protected function createClient(array $options = []): \GuzzleHttp\Client
     {
@@ -160,6 +170,8 @@ abstract class BaseAdapter implements UpstreamProtocolInterface
         if ($apiKey !== '') {
             $headers['Authorization'] = 'Bearer ' . $apiKey;
         }
+
+        $headers = array_merge($headers, $this->extraHeaders(), $this->channel->headers_config ?? []);
 
         $defaults = [
             'timeout' => $this->getTimeout(),
