@@ -3,9 +3,38 @@
 namespace App\Apps\CmsproAiproxy\Services;
 
 use App\Apps\CmsproAiproxy\Models\ApiKeyQuota;
+use Illuminate\Support\Facades\Cache;
 
 class ApiKeyQuotaService
 {
+    /**
+     * 密钥级 RPM 闸门（互斥窗口折算）
+     *
+     * 额度配置的密钥级 rpm 记录按 60/rpm 折算为最小请求间隔（秒），
+     * 通过缓存互斥窗口实现限频（保守近似：不允许突发）；
+     * 无 rpm 记录或 quota_limit <= 0 时不限速。
+     *
+     * @return bool true=获得闸门可发起请求；false=间隔未到应拒绝
+     */
+    public function acquireRpmSlot(int $apiKeyId): bool
+    {
+        try {
+            $quota = ApiKeyQuota::where('api_key_id', $apiKeyId)
+                ->where('quota_type', 'rpm')
+                ->first();
+
+            if (!$quota || $quota->quota_limit <= 0) {
+                return true;
+            }
+
+            $interval = round(60 / $quota->quota_limit, 3);
+            return Cache::add("cmspro_aiproxy:apikey_rpm_gate:{$apiKeyId}", 1, $interval);
+        } catch (\Throwable $e) {
+            // 查询/缓存异常时降级为不限速，不阻断请求
+            return true;
+        }
+    }
+
     /**
      * 检查密钥额度是否可用
      * @return array ['allowed' => bool, 'reason' => string]

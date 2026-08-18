@@ -4,6 +4,7 @@ namespace App\Apps\CmsproAiproxy\Services;
 
 use App\Apps\CmsproAiproxy\Models\Channel;
 use App\Apps\CmsproAiproxy\Models\ChannelKey;
+use App\Apps\CmsproAiproxy\Models\Quota;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
@@ -467,19 +468,64 @@ class ChannelKeyService
      *
      * @return bool true=获得闸门可发起请求；false=渠道级间隔未到应跳过
      */
-    public function acquireChannelSlot(Channel $channel): bool
+    public function acquireChannelSlot(Channel $channel, ?string $model = null): bool
     {
-        $interval = $this->getChannelMinIntervalSeconds();
+        // 渠道/模型级 RPM 额度记录折算间隔优先，与全局配置取更严格者（间隔更大）
+        [$rpmInterval, $modelScoped] = $this->resolveChannelGate($channel, $model);
+        $interval = max($rpmInterval, $this->getChannelMinIntervalSeconds());
+
         if ($interval <= 0) {
             return true;
         }
 
+        // 模型级 RPM 命中时闸门按渠道+模型维度独立计时，避免与渠道级闸门互相挤占
+        $gateKey = $modelScoped
+            ? "cmspro_aiproxy:channel_gate:{$channel->id}:m:{$model}"
+            : "cmspro_aiproxy:channel_gate:{$channel->id}";
+
         try {
-            return Cache::add("cmspro_aiproxy:channel_gate:{$channel->id}", 1, $interval);
+            return Cache::add($gateKey, 1, $interval);
         } catch (\Throwable $e) {
             // 缓存异常时降级为不限制，不阻断请求
             return true;
         }
+    }
+
+    /**
+     * 解析渠道闸门的 RPM 折算间隔
+     *
+     * 额度页配置的 rpm 记录按 60/rpm 折算为最小请求间隔（秒）：
+     * - 模型级记录（channel_id + model + rpm）优先命中，闸门为渠道+模型维度
+     * - 渠道级记录（model 为空）次之，闸门为渠道维度
+     * - quota_limit <= 0 视为不限速（返回 0），查询异常同样降级为不限速
+     *
+     * @return array{0: float, 1: bool} [间隔秒数, 是否模型级维度]
+     */
+    protected function resolveChannelGate(Channel $channel, ?string $model): array
+    {
+        try {
+            if ($model !== null && $model !== '') {
+                $modelQuota = Quota::where('channel_id', $channel->id)
+                    ->where('quota_type', 'rpm')
+                    ->where('model', $model)
+                    ->first();
+                if ($modelQuota && $modelQuota->quota_limit > 0) {
+                    return [round(60 / $modelQuota->quota_limit, 3), true];
+                }
+            }
+
+            $channelQuota = Quota::where('channel_id', $channel->id)
+                ->where('quota_type', 'rpm')
+                ->where(fn ($q) => $q->where('model', '')->orWhereNull('model'))
+                ->first();
+            if ($channelQuota && $channelQuota->quota_limit > 0) {
+                return [round(60 / $channelQuota->quota_limit, 3), false];
+            }
+        } catch (\Throwable $e) {
+            // 额度查询异常时降级为不限速，不阻断请求
+        }
+
+        return [0.0, false];
     }
 
     /**

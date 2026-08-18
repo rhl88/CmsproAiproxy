@@ -53,6 +53,12 @@ class ProxyService
         // 获取 API Key 的分组，用于 Ability 路由
         $group = $apiKey ? ($apiKey->group_name ?? 'default') : 'default';
 
+        // 密钥级 RPM 闸门（入口处单次抢占，避免渠道降级重试时重复计数）：
+        // 配置了密钥级 rpm 额度记录的 Key 按 60/rpm 折算间隔限频
+        if ($apiKey && !(new ApiKeyQuotaService())->acquireRpmSlot($apiKey->id)) {
+            return $this->errorResponse('rate_limited', '请求频率超过该密钥 RPM 限制，请稍后重试', 429);
+        }
+
         // 获取分组倍率
         $quotaMultiplier = $this->getGroupMultiplier($group);
 
@@ -137,29 +143,34 @@ class ProxyService
 
             $attempted++;
 
-            // 密钥额度检查
+            // 密钥额度检查：requests 与 tokens 均预检（tokens 此前仅消费不预检，额度耗尽仍放行）
             if ($apiKey) {
                 $apiKeyQuotaService = new ApiKeyQuotaService();
-                $apiKeyQuotaResult = $apiKeyQuotaService->checkQuota($apiKey->id, 'requests');
-                if (!$apiKeyQuotaResult['allowed']) {
-                    return $this->errorResponse('quota_exceeded', $apiKeyQuotaResult['reason'], 429);
+                foreach (['requests', 'tokens'] as $apiKeyQuotaType) {
+                    $apiKeyQuotaResult = $apiKeyQuotaService->checkQuota($apiKey->id, $apiKeyQuotaType);
+                    if (!$apiKeyQuotaResult['allowed']) {
+                        return $this->errorResponse('quota_exceeded', $apiKeyQuotaResult['reason'], 429);
+                    }
                 }
             }
 
-            // 检查配额
+            // 检查配额：requests 与 tokens 均超限即跳过渠道降级下一渠道
             $quotaService = new QuotaService();
-            $quotaResult = $quotaService->checkQuota($channel->id, $mapping->actual_model, 'requests');
+            foreach (['requests', 'tokens'] as $quotaType) {
+                $quotaResult = $quotaService->checkQuota($channel->id, $mapping->actual_model, $quotaType);
 
-            if (!$quotaResult['allowed']) {
-                $this->debugLog('warning', 'AI代理配额不足', [
-                    'model' => $model,
-                    'channel' => $channel->name,
-                    'actual_model' => $mapping->actual_model,
-                    'reason' => $quotaResult['reason'],
-                ]);
-                $lastError = new \RuntimeException($quotaResult['reason']);
-                $isFallback = true;
-                continue;
+                if (!$quotaResult['allowed']) {
+                    $this->debugLog('warning', 'AI代理配额不足', [
+                        'model' => $model,
+                        'channel' => $channel->name,
+                        'actual_model' => $mapping->actual_model,
+                        'quota_type' => $quotaType,
+                        'reason' => $quotaResult['reason'],
+                    ]);
+                    $lastError = new \RuntimeException($quotaResult['reason']);
+                    $isFallback = true;
+                    continue 2;
+                }
             }
 
             // ===== 429 降级退避 =====
@@ -204,8 +215,9 @@ class ProxyService
 
             while ($keyAttempted < $maxKeyRetries && !$channelFailed) {
                 // 组级 RPM 闸门：上游限流作用域常为渠道（组）级（全部 Key 共享 RPM），
-                // 渠道级最小间隔未到时跳过该渠道降级下一渠道（不计熔断、不占尝试预算）
-                if (!$keyService->acquireChannelSlot($channel)) {
+                // 渠道级最小间隔未到时跳过该渠道降级下一渠道（不计熔断、不占尝试预算）；
+                // 间隔优先按额度页 rpm 记录折算（模型级优先、渠道级次之），全局配置兜底
+                if (!$keyService->acquireChannelSlot($channel, $mapping->actual_model)) {
                     $lastError = $lastError ?? new \RuntimeException('渠道级请求间隔未到，跳过该渠道');
                     break;
                 }
