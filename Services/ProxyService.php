@@ -212,23 +212,28 @@ class ProxyService
             // Key 循环失败标志：切 Key 用尽/无 Key 可切时置 true，循环后计入渠道熔断
             $keyLoopFailed = false;
             $adapter = null;
+            // 跳过闸门/预算检查标志：max_tokens 自动修正重试时复用同一渠道同一 Key
+            $skipSlotCheck = false;
 
             while ($keyAttempted < $maxKeyRetries && !$channelFailed) {
                 // 组级 RPM 闸门：上游限流作用域常为渠道（组）级（全部 Key 共享 RPM），
                 // 渠道级最小间隔未到时跳过该渠道降级下一渠道（不计熔断、不占尝试预算）；
                 // 间隔优先按额度页 rpm 记录折算（模型级优先、渠道级次之），全局配置兜底
-                if (!$keyService->acquireChannelSlot($channel, $mapping->actual_model)) {
+                if (!$skipSlotCheck && !$keyService->acquireChannelSlot($channel, $mapping->actual_model)) {
                     $lastError = $lastError ?? new \RuntimeException('渠道级请求间隔未到，跳过该渠道');
                     break;
                 }
 
                 // 全局尝试预算检查：单请求上游尝试总数超限后停止（客户端早已超时，继续重试无意义）
-                if ($totalAttempts >= $maxTotalAttempts) {
+                if (!$skipSlotCheck && $totalAttempts >= $maxTotalAttempts) {
                     $keyLoopFailed = true;
                     $lastError = $lastError ?? new \RuntimeException('已达单请求最大上游尝试次数(' . $maxTotalAttempts . ')');
                     break;
                 }
-                $totalAttempts++;
+                if (!$skipSlotCheck) {
+                    $totalAttempts++;
+                }
+                $skipSlotCheck = false;
                 $keyAttempted++;
 
                 try {
@@ -353,6 +358,28 @@ class ProxyService
                     $errorBody = $this->extractErrorBody($e);
                     $errorType = $this->classifyErrorType($errorCode, $e, $errorBody);
                     $isQuota429 = $errorCode === 429 && $this->isQuotaExceededError($errorBody);
+
+                    // === max_tokens 自动修正（400 参数校验失败，同渠道同 Key 重试） ===
+                    // 映射配置的 max_output_tokens 部分渠道上游不支持（如 Groq 的 qwen3.6-27b
+                    // 上限 16384 但映射配置 131072），导致 400 参数错误。检测到此类错误时
+                    // 自动 clamp 到上游允许值并同渠道同 Key 重试（不计尝试预算、不加闸门），
+                    // 无需人工排查或修改映射配置
+                    $clampedMaxTokens = $this->tryAutoClampMaxTokens($errorBody, $params['max_tokens'] ?? null);
+                    if ($clampedMaxTokens !== null) {
+                        $params['max_tokens'] = $clampedMaxTokens;
+                        $skipSlotCheck = true;
+                        if ($keyAttempted > 0) {
+                            $keyAttempted--;
+                        }
+                        $this->debugLog('info', 'AI代理max_tokens自动修正', [
+                            'request_id' => $requestId,
+                            'model' => $model,
+                            'actual_model' => $mapping->actual_model,
+                            'channel' => $channel->name,
+                            'clamped_to' => $clampedMaxTokens,
+                        ]);
+                        continue;
+                    }
 
                     // quota 连击计数（渠道级共享原子自增，窗口 120 秒）：
                     // 窗口覆盖切 Key 重试间隔；渠道长冷却 330 分钟后计数早已过期，不会误伤恢复后的渠道
@@ -1299,5 +1326,47 @@ class ProxyService
         } catch (\Throwable $e) {
             return 1.0;
         }
+    }
+
+    /**
+     * 自动修正 max_tokens 参数（上游 400 校验失败时）
+     *
+     * 部分渠道（如 Groq）对 max_tokens 的实际限制低于映射配置的 max_output_tokens，
+     * 导致上游返回 400 参数校验错误。检测到此类错误时，按上游响应中的安全上限
+     * 自动 clamp 并同渠道重试，无需人工调整映射配置。
+     *
+     * 识别条件（全部满足才触发）：
+     * 1. 错误体 message 包含 max_tokens + "must be less than" 或 "maximum value"
+     * 2. 当前 params 中的 max_tokens > 16384（仅对"显然过大"的值自动修正，避免误判正常小值）
+     *
+     * @param array  $errorBody      上游 400 错误响应体
+     * @param mixed  $currentMax     当前请求的 max_tokens 值
+     * @return int|null 修正后的安全值（16384），不符合条件返回 null
+     */
+    protected function tryAutoClampMaxTokens(array $errorBody, mixed $currentMax): ?int
+    {
+        if ($currentMax === null) {
+            return null;
+        }
+
+        $message = (string) ($errorBody['error']['message'] ?? '');
+        if ($message === '') {
+            return null;
+        }
+
+        $isMaxTokensError = stripos($message, 'max_tokens') !== false
+            && (stripos($message, 'must be less than') !== false
+                || stripos($message, 'maximum value') !== false);
+
+        if (!$isMaxTokensError) {
+            return null;
+        }
+
+        $currentMax = (int) $currentMax;
+        if ($currentMax <= 16384) {
+            return null;
+        }
+
+        return 16384;
     }
 }
