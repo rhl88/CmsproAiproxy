@@ -245,6 +245,115 @@ class QuotaEnforcementTest extends AiproxyTestCase
         $this->assertSame([$channel->id], $this->attemptedChannelIds());
     }
 
+    // ---------- 已使用/剩余额度记账 ----------
+
+    public function test_单次tokens用量超上限仍如实记账(): void
+    {
+        $channel = $this->createChannel('渠道A-记账');
+        $quota = $this->createQuota($channel->id, '', 'tokens', 2000, 0);
+
+        // 生产实测场景：limit=2000 而单次请求用量 7 万（此前条件更新永不命中，used 恒 0）
+        app(\App\Apps\CmsproAiproxy\Services\QuotaService::class)
+            ->consumeQuota($channel->id, null, 'tokens', 70000);
+
+        $quota->refresh();
+        $this->assertSame(70000, (int) $quota->quota_used, '已用量是既成事实，超限也应如实记账（拦截职责在预检）');
+        $this->assertSame(0, (int) $quota->quota_remaining, '剩余额度不应为负');
+    }
+
+    public function test_渠道rpm闸门通过后已使用递增(): void
+    {
+        $channel = $this->createChannel('渠道A-rpm计数');
+        $quota = $this->createQuota($channel->id, '', 'rpm', 60, 0);
+
+        $service = app(ChannelKeyService::class);
+        $this->assertTrue($service->acquireChannelSlot($channel));
+
+        $quota->refresh();
+        $this->assertSame(1, (int) $quota->quota_used, '闸门放行一次应计数一次');
+
+        // 模拟窗口推进（闸门 key 过期）后再次放行
+        Cache::forget("cmspro_aiproxy:channel_gate:{$channel->id}");
+        $this->assertTrue($service->acquireChannelSlot($channel));
+        $quota->refresh();
+        $this->assertSame(2, (int) $quota->quota_used, '再次放行应累计计数');
+    }
+
+    public function test_模型级rpm计数记到模型级记录不污染渠道级(): void
+    {
+        $channel = $this->createChannel('渠道A-模型级rpm计数');
+        $channelQuota = $this->createQuota($channel->id, '', 'rpm', 60, 0);
+        $modelQuota = $this->createQuota($channel->id, 'glm-5.2', 'rpm', 30, 0);
+
+        $this->assertTrue(app(ChannelKeyService::class)->acquireChannelSlot($channel, 'glm-5.2'));
+
+        $channelQuota->refresh();
+        $modelQuota->refresh();
+        $this->assertSame(0, (int) $channelQuota->quota_used, '模型级闸门命中时渠道级记录不应被计数');
+        $this->assertSame(1, (int) $modelQuota->quota_used, '计数应记到模型级记录');
+    }
+
+    public function test_密钥rpm闸门通过后已使用递增(): void
+    {
+        $apiKey = $this->createApiKey();
+        $quota = $this->createApiKeyQuota($apiKey->id, 'rpm', 6, 0);
+
+        $service = app(\App\Apps\CmsproAiproxy\Services\ApiKeyQuotaService::class);
+        $this->assertTrue($service->acquireRpmSlot($apiKey->id));
+
+        $quota->refresh();
+        $this->assertSame(1, (int) $quota->quota_used, '密钥级闸门放行一次应计数一次');
+    }
+
+    public function test_同渠道同作用域tokens与rpm并行记录独立执行(): void
+    {
+        // 同一渠道同一模型作用域同时配置 tokens 与 rpm 两条记录：
+        // 两规则并行生效——tokens 走预检+消费记账，rpm 走闸门+过闸计数，各自独立更新
+        $channel = $this->createChannel('渠道A-并行');
+        $this->createAbility($channel->id);
+        $tokensQuota = $this->createQuota($channel->id, '', 'tokens', 2000, 1500);
+        $rpmQuota = $this->createQuota($channel->id, '', 'rpm', 60, 0);
+
+        // a) tokens 未耗尽（1500/2000）：预检放行；rpm 首次过闸也放行（请求本身因上游不可达 503）
+        $response = app(ProxyService::class)->chatCompletions([
+            'model' => 'test-model',
+            'messages' => [['role' => 'user', 'content' => 'hi']],
+        ], '127.0.0.1');
+        $this->assertSame(503, $response->getStatusCode());
+
+        // b) tokens 耗尽（2000/2000）：预检拦截，渠道被跳过（无上游尝试）；
+        //    rpm 记录不受 tokens 拦截影响，保持独立
+        $tokensQuota->refresh();
+        $tokensQuota->quota_used = 2000;
+        $tokensQuota->quota_remaining = 0;
+        $tokensQuota->save();
+
+        $this->clearLogs();
+        $response = app(ProxyService::class)->chatCompletions([
+            'model' => 'test-model',
+            'messages' => [['role' => 'user', 'content' => 'hi']],
+        ], '127.0.0.1');
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame([], $this->attemptedChannelIds(), 'tokens 耗尽应预检拦截该渠道');
+
+        // c) tokens 恢复少量余额 + 手动推进 rpm 闸门窗口：两规则再次并行放行，
+        //    且过闸后 rpm 计数递增、tokens 记账独立进行
+        $tokensQuota->quota_used = 1500;
+        $tokensQuota->quota_remaining = 500;
+        $tokensQuota->save();
+        Cache::forget("cmspro_aiproxy:channel_gate:{$channel->id}");
+
+        $rpmQuotaUsedBefore = (int) $rpmQuota->refresh()->quota_used;
+        app(ProxyService::class)->chatCompletions([
+            'model' => 'test-model',
+            'messages' => [['role' => 'user', 'content' => 'hi']],
+        ], '127.0.0.1');
+
+        $rpmQuota->refresh();
+        $this->assertSame($rpmQuotaUsedBefore + 1, (int) $rpmQuota->quota_used, '过闸后 rpm 记录应计数');
+        $this->assertNotSame(2000, (int) $tokensQuota->refresh()->quota_used, 'tokens 记账不因 rpm 计数被干扰');
+    }
+
     // ---------- 数据构造 ----------
 
     protected function createChannel(string $name): Channel
@@ -324,5 +433,10 @@ class QuotaEnforcementTest extends AiproxyTestCase
             ->unique()
             ->values()
             ->toArray();
+    }
+
+    protected function clearLogs(): void
+    {
+        DB::table('app_cmspro_aiproxy_logs')->delete();
     }
 }

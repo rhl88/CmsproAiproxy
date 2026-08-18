@@ -173,11 +173,12 @@ class QuotaService
     }
 
     /**
-     * 消费配额（原子化）
+     * 消费配额（原子化记账）
      *
-     * 使用条件原子更新（quota_used + amount <= quota_limit 才递增），
-     * 避免并发请求读到相同旧值后各自 +1 导致超限（超卖）；
-     * quota_remaining 为展示字段，递增成功后二次同步（允许轻微竞态，不影响扣减正确性）
+     * 成功调用的用量是既成事实，无条件原子递增如实记账（含超限场景：
+     * 如单次 tokens 用量超过额度上限，used 仍需累计，否则额度页恒显示 0）；
+     * 是否放行的拦截职责在 checkQuota 预检，记账与拦截职责分离。
+     * quota_remaining 为展示字段，递增后二次同步 max(0, ...) 防负数
      */
     public function consumeQuota(int $channelId, ?string $model, string $quotaType, int $amount = 1): void
     {
@@ -190,18 +191,18 @@ class QuotaService
         $this->maybeResetQuota($quota);
 
         $amount = max(0, $amount);
+        if ($amount === 0) {
+            return;
+        }
 
-        // 条件原子更新：仅当不超限时递增，天然防并发超卖
-        $affected = Quota::where('id', $quota->id)
-            ->whereRaw('quota_used + ? <= quota_limit', [$amount])
+        // 无条件原子递增（记账如实反映用量，拦截在预检层完成）
+        Quota::where('id', $quota->id)
             ->update(['quota_used' => \Illuminate\Support\Facades\DB::raw('quota_used + ' . $amount)]);
 
-        if ($affected > 0) {
-            // 同步剩余量（展示用途）
-            $quota->refresh();
-            $quota->quota_remaining = max(0, $quota->quota_limit - $quota->quota_used);
-            $quota->save();
-        }
+        // 同步剩余量（展示用途，防负数）
+        $quota->refresh();
+        $quota->quota_remaining = max(0, $quota->quota_limit - $quota->quota_used);
+        $quota->save();
     }
 
     /**

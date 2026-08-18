@@ -484,11 +484,27 @@ class ChannelKeyService
             : "cmspro_aiproxy:channel_gate:{$channel->id}";
 
         try {
-            return Cache::add($gateKey, 1, $interval);
+            $acquired = Cache::add($gateKey, 1, $interval);
         } catch (\Throwable $e) {
             // 缓存异常时降级为不限制，不阻断请求
             return true;
         }
+
+        // 过闸计数：额度页"已使用/剩余"可视（与 tokens/requests 记账口径一致，
+        // 窗口重置由 QuotaService::maybeResetQuota 按记录的重置规则处理）
+        if ($acquired && $rpmInterval > 0) {
+            try {
+                app(QuotaService::class)->consumeQuota(
+                    $channel->id,
+                    $modelScoped ? $model : null,
+                    'rpm'
+                );
+            } catch (\Throwable $e) {
+                // 计数失败不影响放行
+            }
+        }
+
+        return $acquired;
     }
 
     /**

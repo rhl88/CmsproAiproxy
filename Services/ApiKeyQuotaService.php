@@ -28,7 +28,14 @@ class ApiKeyQuotaService
             }
 
             $interval = round(60 / $quota->quota_limit, 3);
-            return Cache::add("cmspro_aiproxy:apikey_rpm_gate:{$apiKeyId}", 1, $interval);
+            $acquired = Cache::add("cmspro_aiproxy:apikey_rpm_gate:{$apiKeyId}", 1, $interval);
+
+            // 过闸计数：额度页"已使用/剩余"可视（窗口重置按记录的重置规则处理）
+            if ($acquired) {
+                $this->consumeQuota($apiKeyId, 'rpm');
+            }
+
+            return $acquired;
         } catch (\Throwable $e) {
             // 查询/缓存异常时降级为不限速，不阻断请求
             return true;
