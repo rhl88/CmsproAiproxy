@@ -490,6 +490,21 @@ layui.use(['form', 'jquery', 'layer'], function() {
         $('#chat-box').html('<div class="chat-empty">请输入消息开始测试</div>');
     });
 
+    // 默认加载系统配置中的 API 密钥
+    function initFromSettings() {
+        if (channelId) return; // 有渠道参数时由 initFromChannel 填充
+        $.ajax({
+            url: '/admin/cmspro/aiproxy/api/settings',
+            type: 'GET',
+            dataType: 'json',
+            success: function(res) {
+                if (res.code === 0 && res.data && res.data.api_key) {
+                    $('input[name="test_api_key"]').val(res.data.api_key);
+                }
+            }
+        });
+    }
+
     // 来自渠道「测试对话」入口：自动填充接口地址、密钥、协议、模型
     function initFromChannel() {
         if (!channelId) return;
@@ -531,6 +546,7 @@ layui.use(['form', 'jquery', 'layer'], function() {
         });
     }
 
+    initFromSettings();
     initFromChannel();
 });
 </script>

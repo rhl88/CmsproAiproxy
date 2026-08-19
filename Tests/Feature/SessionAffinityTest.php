@@ -260,9 +260,12 @@ class SessionAffinityTest extends AiproxyTestCase
     /**
      * 发起一次代理请求（上游全部连接拒绝快速失败），断言本次请求日志中
      * 第一条尝试记录对应的渠道即"首选渠道"（粘性重排的直接体现）
+     * 每次请求前清除渠道的连接失败冷却标记：本测试聚焦粘性调度逻辑，
+     * 连接失败自动冷却（300秒）会使后续轮次跳过粘住渠道，干扰断言
      */
     protected function chatAndAssertFirstChannel(ProxyService $proxy, string $firstMessage, int $expectedChannelId, string $message): void
     {
+        Channel::query()->update(['rate_limited_until' => null]);
         $beforeMaxId = (int) DB::table('app_cmspro_aiproxy_logs')->max('id');
 
         $proxy->chatCompletions([

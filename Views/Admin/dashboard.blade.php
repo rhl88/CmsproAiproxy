@@ -10,26 +10,11 @@
     <link rel="stylesheet" href="{{ asset('Admin/css/variables.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/reset.css') }}">
     <style>
+        .layui-form-switch{margin-top: 0px;}
         .dash-toolbar { display:flex; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+        .dash-toolbar .layui-form-select { width:160px; }
         .dash-window-group .layui-btn { border-radius:0; margin:0 -1px 0 0; }
-        .dash-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(420px, 1fr)); gap:12px; }
-        .model-card { background:#fff; border:1px solid #e6e6e6; border-radius:6px; padding:14px 16px; cursor:pointer; transition:box-shadow .2s; }
-        .model-card:hover { box-shadow:0 2px 12px rgba(0,0,0,.08); }
-        .model-card.expanded { border-color:#1E9FFF; }
-        .model-card.idle-card { background:#fafafa; }
-        .mc-head { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
-        .mc-title { font-size:15px; font-weight:600; color:#333; word-break:break-all; }
-        .mc-sub { font-size:12px; color:#999; margin-top:2px; word-break:break-all; }
-        .mc-metrics { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin:12px 0 8px; }
-        .mc-metric { text-align:center; }
-        .mc-metric .v { font-size:17px; font-weight:600; color:#333; }
-        .mc-metric .v.warn-text { color:#FFB800; }
-        .mc-metric .v.bad-text { color:#FF5722; }
-        .mc-metric .k { font-size:12px; color:#999; margin-top:2px; }
-        .mc-err { margin-top:6px; font-size:12px; }
-        .mc-err .layui-badge { margin-right:4px; margin-bottom:2px; }
-        .mc-expand-hint { font-size:12px; color:#1E9FFF; margin-top:8px; }
-        /* 信号格：4根竖条，点亮数量/颜色表达健康度 */
+        /* 信号格 */
         .signal { display:inline-flex; align-items:flex-end; gap:2px; height:14px; }
         .signal i { width:3px; border-radius:1px; background:#e0e0e0; display:inline-block; }
         .signal i:nth-child(1) { height:4px; }
@@ -41,32 +26,73 @@
         .signal.sig-bad i.lit { background:#FF5722; }
         .signal.sig-idle i { background:#d2d2d2; }
         .health-label { font-size:12px; margin-left:6px; vertical-align:bottom; }
-        /* 渠道明细 */
-        .channel-wrap { display:none; margin-top:10px; border-top:1px dashed #e6e6e6; padding-top:10px; }
-        .model-card.expanded .channel-wrap { display:block; }
-        .model-card.expanded .mc-expand-hint .fa { transform:rotate(90deg); }
+        /* 指标数值颜色 */
+        .v-warn { color:#FFB800; }
+        .v-bad { color:#FF5722; }
+        .v-good { color:#16b777; }
+        /* 行展开 */
+        .dash-row { cursor:pointer; transition:background .15s; }
+        .dash-row:hover { background:#f6f8fc; }
+        .dash-row.expanded { background:#f0f7ff; }
+        .dash-row.idle-row { color:#aaa; }
+        .channel-detail-row { display:none; }
+        .channel-detail-row.show { display:table-row; }
+        .channel-detail-row td { padding:0 8px 12px; }
         .dash-footer { text-align:center; color:#bbb; font-size:12px; padding:16px 0 6px; }
         .quota-cell { font-size:12px; }
         .quota-cell .used { color:#16b777; font-weight:600; }
         .quota-cell .remaining { color:#FFB800; }
+        .expand-icon { transition:transform .2s; display:inline-block; }
+        .dash-row.expanded .expand-icon { transform:rotate(90deg); }
     </style>
 </head>
 <body>
 <div class="pear-container">
     <div class="layui-card">
         <div class="layui-card-body">
-            <div class="dash-toolbar">
+            <div class="dash-toolbar layui-form">
                 <div class="layui-btn-group dash-window-group" id="windowGroup">
                     <button class="layui-btn layui-btn-sm" data-window="1h">最近1小时</button>
                     <button class="layui-btn layui-btn-sm layui-btn-normal" data-window="24h">最近24小时</button>
                     <button class="layui-btn layui-btn-sm" data-window="7d">最近7天</button>
                     <button class="layui-btn layui-btn-sm" data-window="today">今天</button>
                 </div>
+                <select id="groupFilter" lay-filter="groupFilter" lay-search>
+                    <option value="">全部分组</option>
+                </select>
                 <button class="layui-btn layui-btn-sm" id="btnRefresh"><i class="fa fa-refresh"></i> 刷新</button>
                 <input type="checkbox" id="autoRefresh" lay-skin="switch" lay-text="自动刷新(30s)|自动刷新关" checked>
                 <span style="color:#999;font-size:12px;" id="lastUpdate">加载中...</span>
             </div>
-            <div class="dash-grid" id="dashGrid"></div>
+            <table class="layui-table" lay-size="sm" id="dashTable" style="table-layout:fixed;">
+                <colgroup>
+                    <col style="width:130px;">
+                    <col style="width:180px;">
+                    <col style="width:80px;">
+                    <col style="width:110px;">
+                    <col style="width:100px;">
+                    <col style="width:90px;">
+                    <col style="width:160px;">
+                    <col style="width:140px;">
+                    <col style="width:110px;">
+                    <col style="width:100px;">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th>状态信号</th>
+                        <th>模型名称</th>
+                        <th>类型</th>
+                        <th>平均延迟</th>
+                        <th>吞吐量</th>
+                        <th>成功率</th>
+                        <th>调用（成/降/败）</th>
+                        <th>Token</th>
+                        <th>错误</th>
+                        <th>渠道</th>
+                    </tr>
+                </thead>
+                <tbody id="dashBody"></tbody>
+            </table>
             <div class="dash-footer" id="dashFooter"></div>
         </div>
     </div>
@@ -79,7 +105,8 @@ layui.use(['jquery', 'form', 'layer'], function(){
     var $ = layui.jquery, form = layui.form, layer = layui.layer;
 
     var currentWindow = '24h';
-    var expandedIds = {};   // 展开状态（category_id -> true），轮询刷新后保留
+    var currentGroupId = '';
+    var expandedIds = {};
     var timer = null;
 
     // ---------- 工具函数 ----------
@@ -90,14 +117,12 @@ layui.use(['jquery', 'form', 'layer'], function(){
         });
     }
 
-    // 延迟展示：>=60s 用秒（1位小数），否则毫秒
     function fmtDuration(ms) {
         ms = ms || 0;
         if (ms >= 60000) return (ms / 1000).toFixed(1) + 's';
         return Math.round(ms) + 'ms';
     }
 
-    // Token 数量 K/M 缩写
     function fmtTokens(n) {
         n = n || 0;
         if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
@@ -133,12 +158,12 @@ layui.use(['jquery', 'form', 'layer'], function(){
     function renderErrors(errs) {
         if (!errs) return '';
         var parts = [];
-        if (errs.rate_limit) parts.push('<span class="layui-badge layui-bg-orange">429限流 ' + errs.rate_limit + '</span>');
-        if (errs.timeout) parts.push('<span class="layui-badge layui-bg-orange">超时 ' + errs.timeout + '</span>');
-        if (errs.connect_error) parts.push('<span class="layui-badge">连接失败 ' + errs.connect_error + '</span>');
-        if (errs.http_5xx) parts.push('<span class="layui-badge">上游5xx ' + errs.http_5xx + '</span>');
-        if (errs.quota) parts.push('<span class="layui-badge layui-bg-black">额度耗尽 ' + errs.quota + '</span>');
-        return parts.length ? '<div class="mc-err">' + parts.join('') + '</div>' : '';
+        if (errs.rate_limit) parts.push('<span class="layui-badge layui-bg-orange">限流' + errs.rate_limit + '</span>');
+        if (errs.timeout) parts.push('<span class="layui-badge layui-bg-orange">超时' + errs.timeout + '</span>');
+        if (errs.connect_error) parts.push('<span class="layui-badge">连接' + errs.connect_error + '</span>');
+        if (errs.http_5xx) parts.push('<span class="layui-badge">5xx ' + errs.http_5xx + '</span>');
+        if (errs.quota) parts.push('<span class="layui-badge layui-bg-black">额度' + errs.quota + '</span>');
+        return parts.length ? '<span>' + parts.join(' ') + '</span>' : '';
     }
 
     function renderChannelRow(ch) {
@@ -162,61 +187,94 @@ layui.use(['jquery', 'form', 'layer'], function(){
             '</tr>';
     }
 
-    function renderModelCard(m) {
-        var rateCls = m.total === 0 ? '' : (m.success_rate >= 95 ? '' : (m.success_rate >= 80 ? 'warn-text' : 'bad-text'));
-        var durCls = m.avg_duration_ms < 30000 ? '' : (m.avg_duration_ms < 60000 ? 'warn-text' : 'bad-text');
-        var typeBadge = TYPE_LABELS[m.model_type] ? '<span class="layui-badge layui-bg-blue">' + TYPE_LABELS[m.model_type] + '</span> ' : '';
-        var groupBadge = m.group_name ? '<span class="layui-badge layui-bg-cyan">' + escapeHtml(m.group_name) + '</span> ' : '';
+    function renderModelRow(m) {
+        var rateCls = m.total === 0 ? '' : (m.success_rate >= 95 ? '' : (m.success_rate >= 80 ? 'v-warn' : 'v-bad'));
+        var durCls = m.avg_duration_ms < 30000 ? '' : (m.avg_duration_ms < 60000 ? 'v-warn' : 'v-bad');
+        var typeLabel = TYPE_LABELS[m.model_type] || m.model_type || '-';
+        var expanded = expandedIds[m.category_id];
+        var rowCls = 'dash-row' + (expanded ? ' expanded' : '') + (m.health === 'idle' ? ' idle-row' : '');
 
-        var html = '<div class="model-card ' + (expandedIds[m.category_id] ? 'expanded' : '') + (m.health === 'idle' ? ' idle-card' : '') + '" data-cid="' + m.category_id + '">';
-        html += '<div class="mc-head"><div><div class="mc-title">' + escapeHtml(m.name) + '</div>';
-        html += '<div class="mc-sub">' + groupBadge + typeBadge + escapeHtml(m.alias) + '</div></div>';
-        html += '<div style="white-space:nowrap;">' + signalHtml(m.health) + '</div></div>';
+        var nameHtml = '<div style="font-weight:600;">' + escapeHtml(m.name) + '</div>';
+        if (m.group_name) {
+            nameHtml += '<div style="font-size:11px;color:#999;">' + escapeHtml(m.group_name) + '</div>';
+        }
+        nameHtml += '<div style="font-size:11px;color:#aaa;">' + escapeHtml(m.alias) + '</div>';
 
-        html += '<div class="mc-metrics">' +
-            '<div class="mc-metric"><div class="v ' + durCls + '">' + (m.total ? fmtDuration(m.avg_duration_ms) : '-') + '</div><div class="k">平均延迟</div></div>' +
-            '<div class="mc-metric"><div class="v">' + (m.total ? fmtTps(m.tps) : '-') + '</div><div class="k">吞吐量</div></div>' +
-            '<div class="mc-metric"><div class="v ' + rateCls + '">' + (m.total ? m.success_rate + '%' : '-') + '</div><div class="k">成功率</div></div>' +
-            '<div class="mc-metric"><div class="v">' + m.total + '</div><div class="k">调用 <span style="color:#16b777;">成' + m.success + '</span> <span style="color:#FFB800;">降' + m.degraded + '</span> <span style="color:#FF5722;">败' + m.failed + '</span></div></div>' +
-            '</div>';
-        html += '<div class="mc-sub">Token：输入 ' + fmtTokens(m.prompt_tokens) + ' / 输出 ' + fmtTokens(m.completion_tokens) + '（共 ' + fmtTokens(m.total_tokens) + '）</div>';
-        html += renderErrors(m.errors);
-        html += '<div class="mc-expand-hint"><i class="fa fa-angle-right"></i> 渠道映射 ' + m.channels.length + ' 条</div>';
+        var callsHtml = m.total
+            ? '<span class="v-good">成' + m.success + '</span> / <span style="color:#FFB800;">降' + m.degraded + '</span> / <span class="v-bad">败' + m.failed + '</span>'
+            : '-';
 
-        // 渠道明细
-        html += '<div class="channel-wrap">';
+        var tokenHtml = m.total
+            ? '入' + fmtTokens(m.prompt_tokens) + ' / 出' + fmtTokens(m.completion_tokens) + '<br><span style="font-size:11px;color:#999;">共' + fmtTokens(m.total_tokens) + '</span>'
+            : '-';
+
+        var html = '<tr class="' + rowCls + '" data-cid="' + m.category_id + '">';
+        html += '<td>' + signalHtml(m.health) + '</td>';
+        html += '<td>' + nameHtml + '</td>';
+        html += '<td><span class="layui-badge layui-bg-blue">' + typeLabel + '</span></td>';
+        html += '<td><span class="' + durCls + '">' + (m.total ? fmtDuration(m.avg_duration_ms) : '-') + '</span></td>';
+        html += '<td>' + (m.total ? fmtTps(m.tps) : '-') + '</td>';
+        html += '<td><span class="' + rateCls + '">' + (m.total ? m.success_rate + '%' : '-') + '</span></td>';
+        html += '<td style="font-size:12px;">' + callsHtml + '</td>';
+        html += '<td style="font-size:12px;">' + tokenHtml + '</td>';
+        html += '<td style="font-size:11px;">' + renderErrors(m.errors) + '</td>';
+        html += '<td><i class="fa fa-angle-right expand-icon"></i> ' + m.channels.length + ' 条</td>';
+        html += '</tr>';
+
+        // 渠道明细行
+        html += '<tr class="channel-detail-row' + (expanded ? ' show' : '') + '" data-cid="' + m.category_id + '"><td colspan="10">';
         if (!m.channels.length) {
-            html += '<div style="color:#999;font-size:12px;">暂无启用的渠道映射</div>';
+            html += '<div style="color:#999;font-size:12px;padding:8px;">暂无启用的渠道映射</div>';
         } else {
-            html += '<table class="layui-table" lay-size="sm" style="margin:0;"><thead><tr>' +
+            html += '<table class="layui-table" lay-size="sm" style="margin:0;width:100%;"><thead><tr>' +
                 '<th>状态信号</th><th>渠道状态</th><th>渠道</th><th>实际模型</th><th>配额 已用/剩余</th><th>延迟</th><th>吞吐</th><th>调用</th><th>Key存活</th>' +
                 '</tr></thead><tbody>';
             m.channels.forEach(function(ch) { html += renderChannelRow(ch); });
             html += '</tbody></table>';
         }
-        html += '</div></div>';
+        html += '</td></tr>';
+
         return html;
     }
 
     function renderAll(data) {
         var models = data.models || [];
         if (!models.length) {
-            $('#dashGrid').html('<div style="color:#999;padding:30px;text-align:center;">暂无启用的模型分类</div>');
+            $('#dashBody').html('<tr><td colspan="10" style="color:#999;padding:30px;text-align:center;">暂无模型数据</td></tr>');
             $('#dashFooter').text('');
             return;
         }
         var html = '';
-        models.forEach(function(m) { html += renderModelCard(m); });
-        $('#dashGrid').html(html);
+        models.forEach(function(m) { html += renderModelRow(m); });
+        $('#dashBody').html(html);
         var healthy = models.filter(function(m){return m.health==='good';}).length;
         var warnCnt = models.filter(function(m){return m.health==='warn';}).length;
         var badCnt = models.filter(function(m){return m.health==='bad';}).length;
         $('#dashFooter').text('共 ' + models.length + ' 个模型：健康 ' + healthy + ' · 注意 ' + warnCnt + ' · 异常 ' + badCnt + ' · 统计口径：' + data.window.label);
     }
 
+    // ---------- 分组加载 ----------
+    function loadGroups() {
+        $.get('/admin/cmspro/aiproxy/api/category-groups/all', function(res) {
+            if (res.code === 0 && res.data) {
+                var groups = res.data;
+                var opts = '<option value="">全部分组</option>';
+                groups.forEach(function(g) {
+                    opts += '<option value="' + g.id + '">' + escapeHtml(g.name) + '</option>';
+                });
+                $('#groupFilter').html(opts);
+                form.render('select');
+            }
+        });
+    }
+
     // ---------- 数据加载 ----------
     function load() {
-        $.get('/admin/cmspro/aiproxy/api/stats/dashboard', { window: currentWindow, _t: Date.now() }, function(res) {
+        var params = { window: currentWindow, _t: Date.now() };
+        if (currentGroupId) {
+            params.group_id = currentGroupId;
+        }
+        $.get('/admin/cmspro/aiproxy/api/stats/dashboard', params, function(res) {
             if (res.code === 0 && res.data) {
                 renderAll(res.data);
                 $('#lastUpdate').text(res.data.window.label + ' · 更新于 ' + new Date().toLocaleTimeString('zh-CN', {hour12:false}));
@@ -238,12 +296,28 @@ layui.use(['jquery', 'form', 'layer'], function(){
 
     $('#btnRefresh').on('click', load);
 
-    // 卡片点击：展开/收起渠道明细
-    $('#dashGrid').on('click', '.model-card', function(e) {
-        if ($(e.target).closest('.channel-wrap').length) return; // 明细区域内点击不收起
-        var card = $(this), cid = card.data('cid');
-        card.toggleClass('expanded');
-        expandedIds[cid] = card.hasClass('expanded');
+    // 分组筛选
+    form.on('select(groupFilter)', function(obj) {
+        currentGroupId = obj.value;
+        load();
+    });
+
+    // 行点击：展开/收起渠道明细（手风琴模式，同时仅展开一个）
+    $('#dashBody').on('click', '.dash-row', function(e) {
+        var cid = $(this).data('cid');
+        var row = $(this);
+        var detailRow = $('#dashBody').find('.channel-detail-row[data-cid="' + cid + '"]');
+        var wasExpanded = row.hasClass('expanded');
+        // 先收起所有已展开的行
+        $('#dashBody .dash-row.expanded').removeClass('expanded');
+        $('#dashBody .channel-detail-row.show').removeClass('show');
+        expandedIds = {};
+        // 若当前行原本未展开，则展开它
+        if (!wasExpanded) {
+            row.addClass('expanded');
+            detailRow.addClass('show');
+            expandedIds[cid] = true;
+        }
     });
 
     // 自动刷新开关
@@ -257,6 +331,7 @@ layui.use(['jquery', 'form', 'layer'], function(){
     }
 
     form.render();
+    loadGroups();
     load();
     setupTimer(true);
 });

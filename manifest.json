@@ -2,7 +2,7 @@
     "id": "cmspro.aiproxy",
     "name": "AI聚合代理",
     "description": "AI模型聚合代理，对接多供应商，支持分类路由、优先级降级、调用统计",
-    "version": "3.14.1",
+    "version": "3.14.2",
     "icon": "fa fa-robot",
     "author": "CmsPro",
     "require": {

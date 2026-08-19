@@ -77,7 +77,7 @@
 <script type="text/html" id="status-tpl">
 @verbatim
 {{# if(d.status === 1){ }}<span class="layui-badge layui-bg-green">成功</span>{{# } }}
-{{# if(d.status === 0){ }}<span class="layui-badge">失败</span>{{# } }}
+{{# if(d.status === 0){ }}<span class="layui-badge">失败</span>{{# if(d.final_outcome === 'recovered'){ }} <span class="layui-badge layui-bg-blue">已降级恢复</span>{{# } else { }} <span class="layui-badge layui-bg-gray">最终失败</span>{{# } }}{{# } }}
 {{# if(d.status === 2){ }}<span class="layui-badge layui-bg-orange">降级</span>{{# } }}
 @endverbatim
 </script>
@@ -139,7 +139,7 @@ layui.use(['table', 'form', 'jquery', 'laydate', 'layer'], function() {
             { title: '流式', field: 'is_stream', align: 'center', width: 70, templet: '#stream-tpl' },
             { title: 'Token数', field: 'total_tokens', align: 'center', width: 98, sort: true, templet: '#token-tpl' },
             { title: '耗时(ms)', field: 'duration_ms', align: 'center', width: 100, sort: true },
-            { title: '状态', field: 'status', align: 'center', width: 80, templet: '#status-tpl' },
+            { title: '状态', field: 'status', align: 'center', width: 130, templet: '#status-tpl' },
             { title: '客户端IP', field: 'client_ip', width: 130 },
             { title: '创建时间', field: 'create_time', align: 'center', width: 170, sort: true }
         ]],
@@ -161,6 +161,11 @@ layui.use(['table', 'form', 'jquery', 'laydate', 'layer'], function() {
         var statusBadge = d.status === 1
             ? '<span class="layui-badge layui-bg-green">成功</span>'
             : (d.status === 2 ? '<span class="layui-badge layui-bg-orange">降级</span>' : '<span class="layui-badge">失败</span>');
+        var outcomeInfo = d.status === 0
+            ? (d.final_outcome === 'recovered'
+                ? '<span class="layui-badge layui-bg-blue">已降级恢复</span><span style="color:#999;"> 同请求后续渠道已成功，用户无感知</span>'
+                : '<span class="layui-badge layui-bg-gray">最终失败</span><span style="color:#999;"> 所有渠道均不可用</span>')
+            : '-';
         var errorHtml = d.error_message
             ? '<pre style="background:#f2f2f2;padding:10px;border-radius:4px;white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto;margin:0;font-size:13px;">' + escapeHtml(d.error_message) + '</pre>'
             : '<span class="layui-badge layui-bg-gray">无</span>';
@@ -184,6 +189,7 @@ layui.use(['table', 'form', 'jquery', 'laydate', 'layer'], function() {
             '<tr><td>Token数</td><td>' + tokenInfo + '</td></tr>' +
             '<tr><td>耗时</td><td>' + (d.duration_ms || 0) + ' ms</td></tr>' +
             '<tr><td>状态</td><td>' + statusBadge + '</td></tr>' +
+            '<tr><td>最终结局</td><td>' + outcomeInfo + '</td></tr>' +
             '<tr><td>客户端IP</td><td>' + escapeHtml(d.client_ip || '-') + '</td></tr>' +
             '<tr><td>创建时间</td><td>' + escapeHtml(d.create_time || '-') + '</td></tr>' +
             '<tr><td>错误信息</td><td>' + errorHtml + '</td></tr>' +

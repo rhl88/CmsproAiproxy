@@ -155,9 +155,34 @@ class StatsService
         // per_page 收敛到 1~100，防止一次拉全表
         $perPage = min(max((int) ($params['per_page'] ?? 20), 1), 100);
         $items = $query->with('apiKey')->orderBy('id', 'desc')->paginate($perPage);
-        $items->through(function ($item) {
+
+        // 失败日志附加最终结局：区分"中间失败（同请求后续已降级成功，用户无感知）"
+        // 与"最终失败（所有渠道耗尽）"。同一 request_id 存在 status∈{1,2} 记录即已恢复
+        // （降级链先失败后成功，成功必然存在），批量查询避免 N+1
+        $failedReqIds = $items->getCollection()
+            ->where('status', 0)
+            ->pluck('request_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        $recoveredMap = [];
+        if ($failedReqIds !== []) {
+            $recoveredMap = Log::query()
+                ->distinct()
+                ->whereIn('request_id', $failedReqIds)
+                ->whereIn('status', [1, 2])
+                ->pluck('request_id')
+                ->mapWithKeys(fn ($rid) => [$rid => true])
+                ->all();
+        }
+
+        $items->through(function ($item) use ($recoveredMap) {
             $data = $item->toArray();
             $data['api_key_name'] = $item->apiKey?->name;
+            if ((int) $item->status === 0) {
+                $data['final_outcome'] = isset($recoveredMap[$item->request_id]) ? 'recovered' : 'final_fail';
+            }
             return $data;
         });
 
@@ -185,11 +210,12 @@ class StatsService
         $fromStr = $from->format('Y-m-d H:i:s');
 
         // 分类（对外模型）基础信息，按别名索引对齐日志 model 字段
-        $categories = Category::with('categoryGroup')
-            ->where('status', 1)
-            ->orderBy('sort')
-            ->orderBy('id')
-            ->get();
+        $categoryQuery = Category::with('categoryGroup')
+            ->where('status', 1);
+        if (!empty($params['group_id'])) {
+            $categoryQuery->where('category_group_id', (int) $params['group_id']);
+        }
+        $categories = $categoryQuery->orderBy('sort')->orderBy('id')->get();
 
         // 窗口内模型级聚合（model = 对外别名）
         $modelAgg = Log::where('create_time', '>=', $fromStr)

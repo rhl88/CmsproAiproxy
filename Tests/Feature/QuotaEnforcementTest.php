@@ -337,11 +337,13 @@ class QuotaEnforcementTest extends AiproxyTestCase
         $this->assertSame([], $this->attemptedChannelIds(), 'tokens 耗尽应预检拦截该渠道');
 
         // c) tokens 恢复少量余额 + 手动推进 rpm 闸门窗口：两规则再次并行放行，
-        //    且过闸后 rpm 计数递增、tokens 记账独立进行
+        //    且过闸后 rpm 计数递增、tokens 记账独立进行。
+        //    清除 a) 步连接失败自动产生的渠道冷却，避免渠道被跳过干扰额度断言
         $tokensQuota->quota_used = 1500;
         $tokensQuota->quota_remaining = 500;
         $tokensQuota->save();
         Cache::forget("cmspro_aiproxy:channel_gate:{$channel->id}");
+        \App\Apps\CmsproAiproxy\Models\Channel::where('id', $channel->id)->update(['rate_limited_until' => null]);
 
         $rpmQuotaUsedBefore = (int) $rpmQuota->refresh()->quota_used;
         app(ProxyService::class)->chatCompletions([

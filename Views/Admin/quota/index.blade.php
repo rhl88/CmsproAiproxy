@@ -56,20 +56,6 @@
 @endverbatim
 </script>
 
-<script type="text/html" id="usage-tpl">
-@verbatim
-{{#
-    var percent = d.quota_limit > 0 ? Math.round(d.quota_used / d.quota_limit * 100) : 0;
-    var color = percent >= 90 ? '#ff5722' : (percent >= 70 ? '#ffb800' : '#16b777');
-}}<div style="display:flex;align-items:center;gap:8px;">
-    <div style="flex:1;background:#f0f0f0;border-radius:4px;height:16px;overflow:hidden;">
-        <div style="width:{{ percent }}%;background:{{ color }};height:100%;border-radius:4px;transition:width .3s;"></div>
-    </div>
-    <span style="font-size:12px;color:#666;white-space:nowrap;">{{ percent }}%</span>
-</div>
-@endverbatim
-</script>
-
 <script type="text/html" id="quota-bar">
 @verbatim
     <a class="layui-btn layui-btn-xs" lay-event="more">操作 <i class="layui-icon layui-icon-down"></i></a>
@@ -88,6 +74,57 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function() {
 
     $.ajaxSetup({ headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' } });
 
+    // 多Key渠道额度上限渲染
+    function renderLimit(d) {
+        var keys = d.keys_usage || [];
+        if (keys.length > 1) {
+            return renderKeyCountBadge(d);
+        }
+        return '<div>' + d.quota_limit + '</div>';
+    }
+
+    // 多Key渠道已使用量渲染
+    function renderUsed(d) {
+        var keys = d.keys_usage || [];
+        if (keys.length > 1) {
+            return renderKeyCountBadge(d);
+        }
+        return '<div>' + d.quota_used + '</div>';
+    }
+
+    // 多Key渠道剩余额度渲染
+    function renderRemaining(d) {
+        var keys = d.keys_usage || [];
+        if (keys.length > 1) {
+            return renderKeyCountBadge(d);
+        }
+        return '<div>' + d.quota_remaining + '</div>';
+    }
+
+    // 多Key渠道使用百分比渲染（单Key保持原进度条）
+    function renderUsage(d) {
+        var keys = d.keys_usage || [];
+        if (keys.length > 1) {
+            return renderKeyCountBadge(d);
+        }
+        var percent = d.quota_limit > 0 ? Math.round(d.quota_used / d.quota_limit * 100) : 0;
+        var color = percent >= 90 ? '#ff5722' : (percent >= 70 ? '#ffb800' : '#16b777');
+        return '<div style="display:flex;align-items:center;gap:8px;">'
+            + '<div style="flex:1;background:#f0f0f0;border-radius:4px;height:16px;overflow:hidden;">'
+            + '<div style="width:' + percent + '%;background:' + color + ';height:100%;border-radius:4px;transition:width .3s;"></div>'
+            + '</div>'
+            + '<span style="font-size:12px;color:#666;white-space:nowrap;">' + percent + '%</span>'
+            + '</div>';
+    }
+
+    // 多Key徽章：显示Key数量，点击弹出Key使用明细层
+    function renderKeyCountBadge(d) {
+        var count = (d.keys_usage || []).length;
+        return '<a class="key-count-badge" data-id="' + d.id + '" title="点击查看各Key使用明细" '
+            + 'style="display:inline-block;padding:2px 10px;border-radius:12px;background:#e8f4ff;color:#1e9fff;font-size:12px;cursor:pointer;white-space:nowrap;">'
+            + count + ' 个 Key</a>';
+    }
+
     table.render({
         elem: '#quota-table',
         url: '/admin/cmspro/aiproxy/api/quotas',
@@ -99,10 +136,10 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function() {
             { title: '额度类型', field: 'quota_type', align: 'center', templet: '#quota-type-tpl' },
             { title: '重置规则', field: 'reset_type', align: 'center', templet: '#reset-type-tpl' },
             { title: '重置说明', field: 'reset_type_label' },
-            { title: '额度上限', field: 'quota_limit', align: 'center', sort: true },
-            { title: '已使用', field: 'quota_used', align: 'center', sort: true },
-            { title: '剩余额度', field: 'quota_remaining', align: 'center' },
-            { title: '使用百分比', field: 'usage_percent', align: 'center', templet: '#usage-tpl' },
+            { title: '额度上限', field: 'quota_limit', align: 'center', sort: true, templet: renderLimit },
+            { title: '已使用', field: 'quota_used', align: 'center', sort: true, templet: renderUsed },
+            { title: '剩余额度', field: 'quota_remaining', align: 'center', templet: renderRemaining },
+            { title: '使用百分比', field: 'usage_percent', align: 'center', templet: renderUsage },
             { title: '操作', toolbar: '#quota-bar', align: 'center', fixed: 'right' }
         ]],
         skin: false,
@@ -117,19 +154,51 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function() {
         }
     });
 
-    form.on('submit(btnSearch)', function(data) {
-        table.reload('quota-table', { where: data.field, page: { curr: 1 } });
-        return false;
+    // 多Key徽章点击弹出明细层（全局委托，不依赖done回调）
+    $(document).off('click', '.key-count-badge').on('click', '.key-count-badge', function(e) {
+        e.stopPropagation();
+        showKeyUsagePopupById($(this).data('id'));
     });
 
-    // 双击行查看该额度下各Key的使用量明细
-    table.on('rowDouble(quota-table)', function(obj) {
-        var d = obj.data;
+    // 通过额度ID弹出Key使用明细层（不依赖表格缓存数据）
+    function showKeyUsagePopupById(id) {
+        var layerIdx = layer.load(1);
+        $.ajax({
+            url: '/admin/cmspro/aiproxy/api/quotas/' + id + '/key-usage',
+            type: 'GET',
+            dataType: 'json',
+            success: function(res) {
+                layer.close(layerIdx);
+                if (res.code === 0) {
+                    var quota = res.data.quota;
+                    var modelText = quota.model ? quota.model : '渠道级（全部模型）';
+                    layer.open({
+                        type: 1,
+                        title: 'Key使用明细：' + quota.channel_name + ' / ' + modelText,
+                        area: ['90%', '500px'],
+                        shade: [0.5, '#000'],
+                        shadeClose: 0,
+                        closeBtn: 1,
+                        content: '<div style="padding:15px 20px;">' + renderKeyUsageHtml(res.data) + '</div>'
+                    });
+                } else {
+                    layer.msg(res.message || '加载失败', { icon: 2 });
+                }
+            },
+            error: function() {
+                layer.close(layerIdx);
+                layer.msg('请求失败，请稍后重试', { icon: 2 });
+            }
+        });
+    }
+
+    // 弹出Key使用明细层（复用双击逻辑，已有行数据）
+    function showKeyUsagePopup(d) {
         var modelText = d.model ? d.model : '渠道级（全部模型）';
         layer.open({
             type: 1,
             title: 'Key使用明细：' + d.channel_name + ' / ' + modelText,
-            area: ['680px', '500px'],
+            area: ['90%', '500px'],
             shade: [0.5, '#000'],
             shadeClose: 0,
             closeBtn: 1,
@@ -152,6 +221,16 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function() {
                 });
             }
         });
+    }
+
+    form.on('submit(btnSearch)', function(data) {
+        table.reload('quota-table', { where: data.field, page: { curr: 1 } });
+        return false;
+    });
+
+    // 双击行查看该额度下各Key的使用量明细
+    table.on('rowDouble(quota-table)', function(obj) {
+        showKeyUsagePopup(obj.data);
     });
 
     // 渲染Key使用量明细表格（多Key渠道按Key维度展示，各Key合计与列表已使用量对齐）
@@ -177,6 +256,9 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function() {
             rows += '<tr>'
                 + '<td>' + keyLabel + '</td>'
                 + '<td style="text-align:center;">' + statusBadge + '</td>'
+                + '<td style="text-align:center;">' + it.quota_limit + '</td>'
+                + '<td style="text-align:center;">' + it.used + '</td>'
+                + '<td style="text-align:center;">' + it.remaining + '</td>'
                 + '<td style="text-align:center;">' + it.request_count + '</td>'
                 + '<td style="text-align:center;">' + it.token_count + '</td>'
                 + '<td><div style="display:flex;align-items:center;gap:8px;">'
@@ -189,6 +271,7 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function() {
         return '<div style="margin-bottom:10px;font-size:12px;color:#666;">' + summary + '</div>'
             + '<table class="layui-table" style="margin:0;"><thead><tr>'
             + '<th>Key</th><th style="text-align:center;">状态</th>'
+            + '<th style="text-align:center;">额度上限</th><th style="text-align:center;">已使用</th><th style="text-align:center;">剩余额度</th>'
             + '<th style="text-align:center;">请求次数</th><th style="text-align:center;">Token总量</th><th>用量占比</th>'
             + '</tr></thead><tbody>' + rows + '</tbody></table>';
     }

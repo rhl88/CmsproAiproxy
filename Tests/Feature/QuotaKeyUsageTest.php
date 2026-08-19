@@ -52,11 +52,17 @@ class QuotaKeyUsageTest extends AiproxyTestCase
         $this->assertSame('主Key', $items[0]['remark']);
         $this->assertSame(2, $items[0]['request_count']);
         $this->assertSame(150, $items[0]['token_count']);
-        $this->assertEquals(100.0, $items[0]['usage_percent']);
+        $this->assertSame(1000, $items[0]['quota_limit']);
+        $this->assertSame(150, $items[0]['used']);
+        $this->assertSame(850, $items[0]['remaining']);
+        $this->assertEquals(15.0, $items[0]['usage_percent']);
 
         $this->assertSame(1, $items[1]['key_index']);
         $this->assertSame(0, $items[1]['request_count']);
         $this->assertSame(0, $items[1]['token_count']);
+        $this->assertSame(1000, $items[1]['quota_limit']);
+        $this->assertSame(0, $items[1]['used']);
+        $this->assertSame(1000, $items[1]['remaining']);
         $this->assertEquals(0.0, $items[1]['usage_percent']);
     }
 
@@ -82,9 +88,13 @@ class QuotaKeyUsageTest extends AiproxyTestCase
         $items = $response->json('data.items');
         $this->assertCount(2, $items);
         $this->assertSame(2, $items[0]['request_count']);
-        $this->assertSame(66.7, $items[0]['usage_percent']);
+        $this->assertSame(2, $items[0]['used']);
+        $this->assertSame(98, $items[0]['remaining']);
+        $this->assertEquals(2.0, $items[0]['usage_percent']);
         $this->assertSame(1, $items[1]['request_count']);
-        $this->assertSame(33.3, $items[1]['usage_percent']);
+        $this->assertSame(1, $items[1]['used']);
+        $this->assertSame(99, $items[1]['remaining']);
+        $this->assertEquals(1.0, $items[1]['usage_percent']);
     }
 
     public function test_单key渠道合成默认key(): void
@@ -108,7 +118,10 @@ class QuotaKeyUsageTest extends AiproxyTestCase
         $this->assertSame('默认Key', $items[0]['remark']);
         $this->assertSame(1, $items[0]['request_count']);
         $this->assertSame(100, $items[0]['token_count']);
-        $this->assertEquals(100.0, $items[0]['usage_percent']);
+        $this->assertSame(1000, $items[0]['quota_limit']);
+        $this->assertSame(100, $items[0]['used']);
+        $this->assertSame(900, $items[0]['remaining']);
+        $this->assertEquals(10.0, $items[0]['usage_percent']);
     }
 
     public function test_仅统计重置时间之后的日志(): void

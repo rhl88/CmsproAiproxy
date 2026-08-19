@@ -126,9 +126,10 @@ class QuotaService
             $requestCount = (int) ($row->request_count ?? 0);
             $tokenCount = (int) ($row->token_count ?? 0);
 
-            // 占比基准与额度类型对应：tokens按Token数，requests/rpm按请求次数
-            $base = $quota->quota_type === 'tokens' ? $tokenCount : $requestCount;
-            $percent = $quota->quota_used > 0 ? round($base / $quota->quota_used * 100, 1) : 0;
+            // 各Key已使用量按额度类型对应：tokens按Token数，requests/rpm按请求次数
+            $used = $quota->quota_type === 'tokens' ? $tokenCount : $requestCount;
+            $remaining = max(0, $quota->quota_limit - $used);
+            $percent = $quota->quota_limit > 0 ? round($used / $quota->quota_limit * 100, 1) : 0;
 
             return [
                 'key_index' => $key->key_index,
@@ -137,6 +138,9 @@ class QuotaService
                 'disabled_reason' => $key->disabled_reason,
                 'request_count' => $requestCount,
                 'token_count' => $tokenCount,
+                'quota_limit' => $quota->quota_limit,
+                'used' => $used,
+                'remaining' => $remaining,
                 'usage_percent' => min(100.0, $percent),
             ];
         })->values()->all();
@@ -318,6 +322,9 @@ class QuotaService
             $desc = $resetDesc;
         }
 
+        // 多Key维度：查询该渠道下各Key的独立使用量，供前端按Key展示额度四列
+        $keysUsage = $this->loadKeysUsage($item);
+
         return [
             'id' => $item->id,
             'channel_id' => $item->channel_id,
@@ -338,6 +345,71 @@ class QuotaService
             'reset_at' => $item->reset_at,
             'create_time' => $item->create_time,
             'update_time' => $item->update_time,
+            // 多Key渠道返回各Key独立用量；单Key渠道返回空数组，前端沿用聚合值
+            'key_count' => $keysUsage['key_count'],
+            'keys_usage' => $keysUsage['items'],
         ];
+    }
+
+    /**
+     * 加载额度对应渠道下各Key的独立使用量
+     *
+     * 统计口径与keyUsage()一致：仅统计成功调用（status>=1），
+     * 起点为额度上次重置时间（无重置记录时取额度创建时间），
+     * 模型级额度按actual_model过滤，渠道级额度（model为空）统计全部模型。
+     *
+     * 单Key渠道（无 channel_keys 记录）返回 key_count=0、items=[]，
+     * 前端据此沿用聚合值展示，避免为单Key渠道渲染冗余分项。
+     */
+    protected function loadKeysUsage(Quota $quota): array
+    {
+        $keys = ChannelKey::where('channel_id', $quota->channel_id)
+            ->orderBy('key_index')
+            ->get();
+
+        // 单Key渠道未启用Key池时无 channel_keys 记录，无需按Key分项
+        if ($keys->isEmpty()) {
+            return ['key_count' => 0, 'items' => []];
+        }
+
+        $since = $quota->reset_at ?: $quota->create_time;
+
+        $query = Log::where('channel_id', $quota->channel_id)
+            ->where('status', '>=', 1)
+            ->whereNotNull('key_index')
+            ->where('create_time', '>=', $since);
+
+        if ($quota->model !== null && $quota->model !== '') {
+            $query->where('actual_model', $quota->model);
+        }
+
+        $usageRows = $query->groupBy('key_index')
+            ->selectRaw('key_index, COUNT(*) AS request_count, COALESCE(SUM(total_tokens), 0) AS token_count')
+            ->get()
+            ->keyBy('key_index');
+
+        $items = $keys->map(function (ChannelKey $key) use ($usageRows, $quota) {
+            $row = $usageRows->get($key->key_index);
+            $requestCount = (int) ($row->request_count ?? 0);
+            $tokenCount = (int) ($row->token_count ?? 0);
+
+            // 各Key已使用量按额度类型对应：tokens按Token数，requests/rpm按请求次数
+            $used = $quota->quota_type === 'tokens' ? $tokenCount : $requestCount;
+            // 各Key独立剩余量：总额度减去该Key已用（不低于0）
+            $remaining = max(0, $quota->quota_limit - $used);
+            // 各Key独立使用百分比：基于总额度
+            $percent = $quota->quota_limit > 0 ? round($used / $quota->quota_limit * 100, 1) : 0;
+
+            return [
+                'key_index' => $key->key_index,
+                'remark' => $key->remark,
+                'status' => $key->status,
+                'used' => $used,
+                'remaining' => $remaining,
+                'usage_percent' => min(100.0, $percent),
+            ];
+        })->values()->all();
+
+        return ['key_count' => $keys->count(), 'items' => $items];
     }
 }

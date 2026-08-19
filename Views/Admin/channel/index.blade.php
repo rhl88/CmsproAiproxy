@@ -34,6 +34,12 @@
                         </div>
                     </div>
                     <div class="layui-inline">
+                        <label class="layui-form-label">渠道名称</label>
+                        <div class="layui-input-inline" style="width:180px;">
+                            <input type="text" name="name" placeholder="输入渠道名称搜索" class="layui-input">
+                        </div>
+                    </div>
+                    <div class="layui-inline">
                         <label class="layui-form-label">状态</label>
                         <div class="layui-input-inline" style="width:120px;">
                             <select name="status">
@@ -653,6 +659,7 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
                             var row = btnEl.closest('tr');
                             var resultBox = row.querySelector('.probe-result');
                             var originalText = btnEl.innerText;
+                            var prevResultHtml = resultBox ? resultBox.innerHTML : '';
                             btnEl.disabled = true;
                             btnEl.innerText = '探测中...';
                             if (resultBox) resultBox.innerHTML = '<span style="color:#999;">正在向上游发送测试请求...</span>';
@@ -684,25 +691,29 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
                                             : (prevMaxInput && prevMaxInput.value !== '' ? prevMaxInput.value : '');
 
                                         var html = buildContextEditor(modelName, displayCtx, displayMax, isMapped);
-                                        html += '<div style="color:#999;font-size:11px;">来源: ' + sourceText + '，发现模型 ' + (d.discovered_count || 0) + ' 个</div>';
-                                        if (d.error) {
-                                            html += '<div style="color:#FF5722;font-size:11px;">连通性: ' + escapeHtml(d.error.substring(0, 100)) + '</div>';
-                                        }
-                                        if (ctxLen === null || ctxLen === undefined) {
-                                            html += '<div style="color:#FFB800;font-size:11px;">未探测到上下文，可参考模型官方文档手工填写</div>';
-                                        }
                                         if (resultBox) resultBox.innerHTML = html;
+
+                                        // 拼接探测结果摘要，用 layer.msg 展示
+                                        var msgParts = [];
+                                        msgParts.push('来源: ' + sourceText + '，发现模型 ' + (d.discovered_count || 0) + ' 个');
+                                        if (ctxLen === null || ctxLen === undefined) {
+                                            msgParts.push('未探测到上下文，可参考模型官方文档手工填写');
+                                        }
+                                        if (d.error) {
+                                            msgParts.push('连通性: ' + d.error.substring(0, 80));
+                                        }
+                                        if (msgParts.length) {
+                                            layer.msg(msgParts.join(' | '), {icon: d.error ? 0 : 1, time: 4000, shade: 0});
+                                        }
 
                                         if (isMapped) {
                                             // 重新绑定保存按钮（HTML 已重建）
                                             var saveBtn = row ? row.querySelector('.btn-save-ctx') : null;
                                             if (saveBtn) bindContextSave(saveBtn);
-                                            layer.msg('探测完成，可调整后点击「保存」', {icon:1});
-                                        } else {
-                                            layer.msg('探测完成（映射后可保存，当前填写值将自动带入）', {icon:0});
                                         }
                                     } else {
-                                        if (resultBox) resultBox.innerHTML = '<span style="color:#FF5722;">探测失败: ' + escapeHtml(r.message || '未知错误') + '</span>';
+                                        // 失败时恢复探测前的行内内容（编辑器或空占位）
+                                        if (resultBox) resultBox.innerHTML = prevResultHtml;
                                         layer.msg(r.message || '探测失败', {icon:2});
                                     }
                                 },
@@ -711,7 +722,8 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
                                     btnEl.innerText = originalText;
                                     var msg = '请求失败';
                                     try { var er = JSON.parse(xhr.responseText); if (er.message) msg = er.message; } catch(e) {}
-                                    if (resultBox) resultBox.innerHTML = '<span style="color:#FF5722;">' + escapeHtml(msg) + '</span>';
+                                    // 失败时恢复探测前的行内内容，避免报错信息撑开单元格
+                                    if (resultBox) resultBox.innerHTML = prevResultHtml;
                                     layer.msg(msg, {icon:2});
                                 }
                             });
@@ -724,6 +736,7 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
                             var modelName = this.getAttribute('data-model');
                             layer.open({
                                 type: 2,
+                                maxmin: true, // 开启最大化+最小化（缩小）按钮
                                 title: '测试对话 - ' + modelName,
                                 shade: 0.1,
                                 area: ['90%', '740px'],
@@ -1161,12 +1174,31 @@ layui.use(['table', 'form', 'jquery', 'layer'], function(){
                 error: function() { layer.msg('请求失败', {icon:2}); }
             });
         } else if (obj.event === 'copy') {
-            layer.open({
-                type: 2,
+            // 复制渠道前询问是否一并复制额度配置
+            layer.confirm('是否同时复制该渠道的额度配置？', {
+                icon: 3,
                 title: '复制渠道 - ' + obj.data.name,
-                shade: 0.1,
-                area: ['680px', '90%'],
-                content: '/admin/cmspro/aiproxy/channels/form?copy_from=' + obj.data.id
+                btn: ['是', '仅复制渠道', '取消']
+            }, function(idx) {
+                // 用户选择复制额度
+                layer.close(idx);
+                layer.open({
+                    type: 2,
+                    title: '复制渠道 - ' + obj.data.name,
+                    shade: 0.1,
+                    area: ['680px', '90%'],
+                    content: '/admin/cmspro/aiproxy/channels/form?copy_from=' + obj.data.id + '&copy_quotas=1'
+                });
+            }, function(idx) {
+                // 用户选择仅复制渠道
+                layer.close(idx);
+                layer.open({
+                    type: 2,
+                    title: '复制渠道 - ' + obj.data.name,
+                    shade: 0.1,
+                    area: ['680px', '90%'],
+                    content: '/admin/cmspro/aiproxy/channels/form?copy_from=' + obj.data.id
+                });
             });
         } else if (obj.event === 'del') {
             layer.confirm('确定删除此渠道？', {icon:3}, function(idx) {

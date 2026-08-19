@@ -210,6 +210,8 @@ layui.use(['form', 'layer', 'jquery'], function() {
 
     var editId = new URLSearchParams(window.location.search).get('id');
     var copyFromId = new URLSearchParams(window.location.search).get('copy_from');
+    // 复制渠道时是否一并复制额度配置（由列表页确认框选择后传入）
+    var copyQuotas = new URLSearchParams(window.location.search).get('copy_quotas') === '1';
 
     // 加载分组列表填充下拉框
     function loadGroups(callback) {
@@ -435,6 +437,67 @@ layui.use(['form', 'layer', 'jquery'], function() {
         form.render('select');
     });
 
+    /**
+     * 复制源渠道的额度配置到新渠道
+     * 获取源渠道额度列表，逐一创建到新渠道（已使用量归零，仅复制配置）
+     * @param {number} sourceChannelId 源渠道ID
+     * @param {number} newChannelId 新渠道ID
+     * @param {function} callback 完成回调 callback(success, message)
+     */
+    function copyChannelQuotas(sourceChannelId, newChannelId, callback) {
+        $.get('/admin/cmspro/aiproxy/api/quotas', { channel_id: sourceChannelId, per_page: 200 }, function(res) {
+            if (res.code !== 0 || !res.data || !res.data.items) {
+                callback(false, res.message || '获取源渠道额度失败');
+                return;
+            }
+            var items = res.data.items;
+            if (!items.length) {
+                // 源渠道无额度配置，无需复制
+                callback(true, '');
+                return;
+            }
+            var done = 0, success = 0, errors = [];
+            items.forEach(function(item) {
+                // 仅复制额度配置，已使用量归零
+                var payload = {
+                    channel_id: newChannelId,
+                    model: item.model || '',
+                    quota_type: item.quota_type,
+                    quota_limit: item.quota_limit,
+                    quota_used: 0,
+                    reset_type: item.reset_type,
+                    window_minutes: item.window_minutes,
+                    reset_hour: item.reset_hour,
+                    reset_day: item.reset_day,
+                    period_days: item.period_days
+                };
+                $.ajax({
+                    url: '/admin/cmspro/aiproxy/api/quotas',
+                    type: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify(payload),
+                    success: function(r) {
+                        done++;
+                        if (r.code === 0) { success++; }
+                        else { errors.push(item.model + ': ' + (r.message || '失败')); }
+                        if (done === items.length) {
+                            callback(errors.length === 0, errors.length ? (success + '/' + items.length + '成功，' + errors.join('; ')) : '');
+                        }
+                    },
+                    error: function() {
+                        done++;
+                        errors.push(item.model + ': 请求失败');
+                        if (done === items.length) {
+                            callback(false, success + '/' + items.length + '成功，' + errors.join('; '));
+                        }
+                    }
+                });
+            });
+        }, 'json').fail(function() {
+            callback(false, '请求源渠道额度失败');
+        });
+    }
+
     form.on('submit(submitForm)', function(d) {
         var url = editId ? '/admin/cmspro/aiproxy/api/channels/' + editId : '/admin/cmspro/aiproxy/api/channels';
         var method = editId ? 'PUT' : 'POST';
@@ -478,11 +541,23 @@ layui.use(['form', 'layer', 'jquery'], function() {
                             parent.layui.table.reload('channel-table');
                         });
                     } else {
-                        layer.msg('保存成功', {icon:1}, function() {
-                            var parentIndex = parent.layer.getFrameIndex(window.name);
-                            parent.layer.close(parentIndex);
-                            parent.layui.table.reload('channel-table');
-                        });
+                        // 复制渠道且用户选择复制额度：提交成功后复制源渠道额度配置到新渠道
+                        if (copyFromId && copyQuotas && r.data && r.data.id) {
+                            copyChannelQuotas(copyFromId, r.data.id, function(ok, msg) {
+                                var tip = ok ? '保存成功，额度已复制' : ('保存成功，额度复制失败：' + (msg || ''));
+                                layer.msg(tip, {icon: ok ? 1 : 2, time: ok ? 2000 : 5000}, function() {
+                                    var parentIndex = parent.layer.getFrameIndex(window.name);
+                                    parent.layer.close(parentIndex);
+                                    parent.layui.table.reload('channel-table');
+                                });
+                            });
+                        } else {
+                            layer.msg('保存成功', {icon:1}, function() {
+                                var parentIndex = parent.layer.getFrameIndex(window.name);
+                                parent.layer.close(parentIndex);
+                                parent.layui.table.reload('channel-table');
+                            });
+                        }
                     }
                 } else {
                     layer.msg(r.message || '保存失败', {icon:2});

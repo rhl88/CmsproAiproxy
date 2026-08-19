@@ -440,6 +440,8 @@ class ProxyService
                         $fallbackReason = 'http_error';
                     } elseif ($errorType === 'connect_error') {
                         $fallbackReason = 'channel_fallback';
+                    } elseif ($errorCode !== null && $errorCode >= 500) {
+                        $fallbackReason = 'channel_fallback';
                     } elseif ($isMultiKey && $currentKeyIndex !== null) {
                         $fallbackReason = 'switch_key';
                     } else {
@@ -484,8 +486,19 @@ class ProxyService
                     }
 
                     // 连接层失败（连接拒绝/超时/DNS）：故障在渠道网络路径而非 Key，
-                    // 同渠道换 Key 重试必然同样失败、白白消耗全局尝试预算 → 直接降级渠道
+                    // 同渠道换 Key 重试必然同样失败、白白消耗全局尝试预算 → 直接降级渠道；
+                    // 并标记渠道冷却（复用限流冷却字段）：连接拒绝/超时短期无法自愈，
+                    // 不冷却会导致每个新请求都重复撞同一渠道浪费尝试预算与连接等待时间
                     if ($errorType === 'connect_error') {
+                        if (!$circuitBreaker->isRateLimited($channel)) {
+                            $circuitBreaker->markRateLimited($channel, 300);
+                            $this->debugLog('warning', 'AI代理渠道连接失败冷却', [
+                                'model' => $model,
+                                'channel' => $channel->name,
+                                'cooldown_seconds' => 300,
+                                'error' => $e->getMessage(),
+                            ]);
+                        }
                         $channelFailed = true;
                         $lastError = $e;
                         $isFallback = true;
@@ -554,7 +567,17 @@ class ProxyService
                         break;
                     }
 
-                    // 其他可降级错误（5xx/超时/429额度耗尽）：多 Key 渠道切下一个 Key 重试
+                    // 5xx 服务端错误（过载/内部故障）：故障在上游服务本身与 Key 无关，
+                    // 切 Key 重试必然同样失败、快速烧光尝试预算（实测基元律动 503 连切
+                    // 4 个 Key 耗尽预算导致请求彻底失败）→ 直接降级渠道
+                    if ($errorCode !== null && $errorCode >= 500) {
+                        $channelFailed = true;
+                        $lastError = $e;
+                        $isFallback = true;
+                        break;
+                    }
+
+                    // 其他可降级错误（超时/429额度耗尽）：多 Key 渠道切下一个 Key 重试
                     if ($isMultiKey && $currentKeyIndex !== null) {
                         $excludeKeyIndex = $currentKeyIndex;
                         $lastError = $e;

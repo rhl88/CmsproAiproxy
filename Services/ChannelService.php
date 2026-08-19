@@ -24,6 +24,9 @@ class ChannelService
         if (isset($params['status']) && $params['status'] !== '') {
             $query->where('status', $params['status']);
         }
+        if (isset($params['name']) && $params['name'] !== '') {
+            $query->where('name', 'like', '%' . $params['name'] . '%');
+        }
 
         $perPage = $params['per_page'] ?? 20;
         $items = $query->orderBy('priority')->orderBy('id', 'desc')->paginate($perPage);
