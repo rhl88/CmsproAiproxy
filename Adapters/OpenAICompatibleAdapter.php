@@ -61,6 +61,8 @@ class OpenAICompatibleAdapter extends BaseAdapter
         // 上游可能因 max_tokens 限制返回 finish_reason=length，
         // 若硬编码 'stop'，客户端会误以为输出完整，实际被截断
         $finishReason = null;
+        // 是否输出过任何 delta 内容（text/thinking/tool_call）—— 空流检测用
+        $hasDeltaOutput = false;
 
         // keep-alive 机制：上游长时间无数据时定期 yield SSE 注释行
         // 防止 Nginx fastcgi_read_timeout（默认 60s）/反向代理/客户端因空闲超时关闭连接
@@ -105,6 +107,16 @@ class OpenAICompatibleAdapter extends BaseAdapter
                         continue;
                     }
 
+                    // 流内错误检测：上游返回 200 但流中携带 error 载荷（如模型下线、
+                    // 内容审核拦截、余额不足），此时抛异常走上层降级链换渠道重试；
+                    // 静默跳过会导致空流透传（客户端收到 200 但无任何内容，解码报错）
+                    if (isset($chunkData['error'])) {
+                        $errMessage = is_array($chunkData['error'])
+                            ? (string) ($chunkData['error']['message'] ?? '')
+                            : (string) $chunkData['error'];
+                        throw new \RuntimeException('上游流内错误: ' . ($errMessage !== '' ? $errMessage : 'unknown'));
+                    }
+
                     if (!$started) {
                         $started = true;
                         $messageId = $chunkData['id'] ?? '';
@@ -122,16 +134,20 @@ class OpenAICompatibleAdapter extends BaseAdapter
                     }
 
                     if (isset($delta['reasoning_content']) && $delta['reasoning_content'] !== '') {
+                        $hasDeltaOutput = true;
                         yield CanonicalStreamEvent::deltaThinking($delta['reasoning_content']);
                     } elseif (isset($delta['reasoning']) && $delta['reasoning'] !== '') {
+                        $hasDeltaOutput = true;
                         yield CanonicalStreamEvent::deltaThinking($delta['reasoning']);
                     }
 
                     if (isset($delta['content']) && $delta['content'] !== '') {
+                        $hasDeltaOutput = true;
                         yield CanonicalStreamEvent::deltaText($delta['content']);
                     }
 
                     if (isset($delta['tool_calls'])) {
+                        $hasDeltaOutput = true;
                         foreach ($delta['tool_calls'] as $tc) {
                             yield CanonicalStreamEvent::deltaToolCall(
                                 $tc['index'] ?? 0,
@@ -158,6 +174,15 @@ class OpenAICompatibleAdapter extends BaseAdapter
         // 用记录的 finish_reason，让客户端知道是否被 max_tokens 截断
         if ($started && !$ended) {
             yield CanonicalStreamEvent::messageEnd($finishReason ?? 'stop');
+        }
+
+        // 空流检测（对齐宝塔"API 无任何返回抛异常"防护思路）：
+        // 流结束无任何 delta 内容时抛异常，而非透传空流导致客户端解码报错。
+        // 完全空流（无任何 yield）时 Generator 主体在 rewind() 阶段执行到此，
+        // 异常在 rewind() 中抛出、被降级循环捕获换渠道；
+        // 已有 message_start 等前置事件时异常在主循环迭代中抛出、由流式闭包 catch 兜底
+        if (!$hasDeltaOutput) {
+            throw new \RuntimeException('上游空流：流结束无任何 delta 内容');
         }
     }
 

@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.12.1 | 更新日期：2026-08-16
+> 版本：3.14.1 | 更新日期：2026-08-19
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -609,6 +609,15 @@ HTTP 传输层
 
 再由 `StreamFormatter` 按入站协议格式编码（OpenAI SSE / Gemini SSE / Anthropic 事件流）返回客户端。
 
+流式防护机制（v3.14.1 起，对齐宝塔面板"无效返回抛异常"思路，消除客户端 4028 解码错误）：
+
+| 防护 | 位置 | 行为 |
+|------|------|------|
+| 流内 error 检测 | Adapter 层（三种协议） | 上游返回 200 但流中携带 error 载荷（模型下线、内容审核、余额不足）时立即抛异常——错误为流首事件时在 rewind() 阶段抛出直接触发降级链换渠道，不再静默跳过导致空流透传 |
+| 空流检测 | Adapter 层 + ProxyService 层 | 流结束无任何有效内容（text/thinking/tool_call 均无）时抛异常触发降级；工具调用流（tool_calls/functionCall/tool_use）是有效输出不误伤 |
+| 续接收尾重构 | ProxyService 层 | finish_reason=length 自动续接时跳过 message_end 输出（不发 finish chunk 和 [DONE]），续接流结束后统一收尾——客户端看到单条连续流，不再收到"已结束+新数据"的矛盾流 |
+| 错误 chunk 补全 | StreamFormatter | 错误输出补全 OpenAI 格式结构（id/object/created/model/choices + error），仅含 error 字段的裸 chunk 会让严格按 OpenAI 协议解析的客户端解码失败 |
+
 ---
 
 ## 六、降级流程
@@ -651,6 +660,8 @@ HTTP 传输层
 | 主渠道网络超时 | 切换同渠道下一个 Key，Key 用尽后切到备用渠道 |
 | 配额已用完 | 自动切到备用渠道 |
 | 主渠道 API 返回 400/404 | 跳过同渠道 Key 切换，直接降级到备用渠道（400 与 Key 无关；中转渠道自身故障也常返回 400，换渠道可能成功；若真是参数错误，试完候选渠道后仍返回错误） |
+| 流式响应流内携带 error 载荷（v3.14.1 起） | Adapter 抛异常触发降级换渠道（错误为流首事件时在 rewind() 阶段拦截，尚未向客户端输出任何字节）；输出已开始后才失败时按错误 chunk 收尾（补全 OpenAI 格式结构），记录 stream_error 失败日志 |
+| 流式响应结束无任何内容（空流，v3.14.1 起） | Adapter 层与 ProxyService 层双重检测抛异常触发降级，不再透传空流导致客户端 200 OK 但解码报错 |
 | 所有渠道均不可用 | 返回 503 错误 |
 
 ### 会话亲和（粘性）调度（v3.14.0 起）
@@ -1297,3 +1308,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.13.1 | 2026-08-18 | 修复额度页 tokens/rpm 记录「已使用/剩余额度」恒不更新（用户实测报告）。根因有二：① QuotaService::consumeQuota 的条件原子更新 quota_used+amount<=quota_limit 意在防超卖，但 tokens 语义下生产实测（渠道 34-42 配置 limit=2000 的 1 分钟滚动窗口，单次 glm-5.2 请求实际用量 2.6万~29.7万 tokens）条件永不满足，记账被吞、used 恒 0（update_time 因 maybeResetQuota 窗口归零仍在跳动，极具迷惑性）；② rpm 类型此前无任何消费调用，闸门放行不计次，rpm 记录 used 恒 0。修复：① consumeQuota 改为无条件原子递增如实记账（成功调用的用量是既成事实，超限也累计；是否放行的拦截职责在 checkQuota 预检，记账与拦截职责分离），remaining 二次同步 max(0,...) 防负数；② ChannelKeyService::acquireChannelSlot 过闸后对命中的 rpm 记录（模型级命中记模型级、渠道级命中记渠道级）consumeQuota('rpm') 计数，ApiKeyQuotaService::acquireRpmSlot 过闸后同样计数，窗口归零由 maybeResetQuota 按记录的重置规则处理；③ 确认并固化并行语义：同渠道同作用域 tokens 与 rpm 两条记录并行生效、独立记账（tokens 走预检+消费、rpm 走闸门+过闸计数，互不干扰）。测试：QuotaEnforcementTest 新增 5 用例（单次超上限如实记账、渠道 rpm 过闸递增、模型级计数不污染渠道级、密钥 rpm 过闸递增、同作用域并行独立执行），全量 156 测试/638 断言通过 |
 | 3.13.2 | 2026-08-16 | GeminiAdapter 新增 SSE keep-alive 心跳（每 15 秒）：此前 OpenAICompatibleAdapter 与 AnthropicAdapter 已有该机制，Gemini 流式通道缺失，上游长时间思考（如深度推理）时 Nginx fastcgi_read_timeout（默认 300s）到期断开连接，客户端收到截断的 SSE 流报 Transport error: error decoding response body。补齐后三个适配器行为一致，长思考场景连接保持活跃 |
 | 3.14.0 | 2026-08-19 | ① 新增供应商级（IP级）限流协同冷却（实测 sensenova token.sensenova.cn 免费平台：9 个日日新渠道共 272 次 429、单渠道失败率 30-50%，且降级链中不同账号渠道在数秒内连环 429——上游按出口 IP 限流，账号无关）。根因：渠道级冷却（rate_limited_until）只冷却单个渠道，降级链会继续撞同 api_base 的其他渠道，每个渠道独立 60 秒冷却但 9 渠道轮换持续打上游。修复：CircuitBreakerService 新增供应商级方法（recordVendor429/markVendorRateLimited/isVendorRateLimited，Cache 按 api_base host 维度存储）——60 秒窗口内同供应商 ≥2 个不同渠道 429 即判定供应商级限流，该供应商全部渠道统一冷却（同渠道重复 429 渠道去重只计一次；仅 1 个渠道 429 视为账号级限流不误伤多 org 供应商）；ProxyService 降级循环新增供应商级冷却检查（跳过不占尝试预算）；429 冷却时长补齐遵循上游 Retry-After 头；跨供应商退避豁免：429 来源与下一渠道不同供应商时跳过退避等待立即请求，同供应商保持递增退避。② 新增会话亲和（粘性）调度（对全部渠道通用）：同一会话（指纹=客户端身份 API Key ID/IP + 首条非 system 消息，多轮对话历史前缀稳定）始终路由到同一渠道，对上游等效"单用户单会话低频请求"从源头避免触发 IP 级限流（宝塔面板等单会话低频客户端可顺利使用的原因）；新会话自动分配当前活跃会话最少的渠道分散流量；粘住渠道失败降级成功后无感切换到实际成功渠道。绑定与计数存 Cache 运行态（TTL 默认 60 分钟滑动续期，设置页「会话粘性调度」开关与「会话粘性时长」可配置）。测试：新增 VendorRateLimitTest 8 用例与 SessionAffinityTest 9 用例（指纹多轮稳定、最少会话分配、粘住提位、绑定失效重分配、rebind 迁移/幂等、集成粘住与分散、关闭开关回归优先级），全量 178 测试/700 断言通过 |
+| 3.14.1 | 2026-08-19 | 修复客户端频繁报 `Stream error: SSE stream error: Transport error: error decoding response body (4028)`（对比宝塔面板内置 AI 代码定位的三层防护缺失）：① 流内 error 抛异常——三个 Adapter（OpenAI/Gemini/Anthropic）识别流中携带的 error 载荷（模型下线、内容审核、余额不足等 200 状态错误流）改为抛异常走降级链换渠道，错误为流首事件时在 rewind() 阶段拦截（此前静默跳过导致空流透传，魔搭社区空流率 88% 的主因）；Anthropic 协议 error 事件检测前置到 messageStart 输出之前；② 空流检测（对齐宝塔"API 无任何返回抛异常"）——流结束无任何有效内容（text/thinking/tool_call 均无）时 Adapter 层与 ProxyService 层双重抛异常触发降级，工具调用流（tool_calls/functionCall/tool_use）是有效输出不误伤，此前空流被记录为成功日志（status=1）；③ 续接收尾重构——finish_reason=length 自动续接时跳过 message_end 输出（不发 finish chunk 和 [DONE]），续接流结束后统一收尾，客户端收到单条连续流（此前续接在 [DONE] 后追加数据形成矛盾流）；同版本修复续接内容累积 data key bug（deltaText 事件 key 为 content 而非 text，恒空导致续接永不触发）；④ 错误 chunk 补全 OpenAI 格式——StreamFormatter 错误输出补全 id/object/created/model/choices 结构（缺失 choices 是严格解析客户端 4028 解码错误主因），无前置 messageStart 时 id/model 空串兜底。测试：新增 StreamErrorHandlingTest 14 用例（流内 error 首事件/中途/消息缺失、Anthropic 协议、完全空流/非 SSE 格式/有 start 无 delta、正常流与工具调用流回归、流内 error/空流触发渠道降级、续接参数、错误 chunk 结构与兜底），应用全量 192 测试/751 断言通过 |

@@ -78,11 +78,28 @@ class GeminiAdapter extends BaseAdapter
         $body = $response->getBody();
         $buffer = '';
         $messageId = 'chatcmpl-' . bin2hex(random_bytes(12));
+        // 是否输出过任何有效内容（text / functionCall）—— 空流检测用
+        $hasDeltaOutput = false;
 
         yield CanonicalStreamEvent::messageStart($messageId, $model);
 
+        // keep-alive 机制：上游长时间无数据时定期 yield SSE 注释行
+        // 防止 Nginx fastcgi_read_timeout / 反向代理 / 客户端因空闲超时关闭连接
+        $lastDataTime = microtime(true);
+        $keepAliveInterval = 15;
+
         while (!$body->eof()) {
             $chunk = $body->read(1024);
+            if ($chunk === '' || $chunk === false) {
+                // 无数据：检查是否需要发 keep-alive
+                if (microtime(true) - $lastDataTime >= $keepAliveInterval) {
+                    yield ": keep-alive\n\n";
+                    $lastDataTime = microtime(true);
+                }
+                usleep(10000); // 10ms 防止空转 CPU
+                continue;
+            }
+            $lastDataTime = microtime(true);
             $buffer .= $chunk;
 
             while (($pos = strpos($buffer, "\n")) !== false) {
@@ -100,6 +117,15 @@ class GeminiAdapter extends BaseAdapter
                     continue;
                 }
 
+                // 流内错误检测：Gemini 流式错误以 {"error": {...}} 载荷返回（如配额耗尽、
+                // 模型不可用），抛异常走上层降级链换渠道，静默跳过会透传空流
+                if (isset($geminiChunk['error'])) {
+                    $errMessage = is_array($geminiChunk['error'])
+                        ? (string) ($geminiChunk['error']['message'] ?? '')
+                        : (string) $geminiChunk['error'];
+                    throw new \RuntimeException('上游流内错误: ' . ($errMessage !== '' ? $errMessage : 'unknown'));
+                }
+
                 $candidate = $geminiChunk['candidates'][0] ?? [];
                 // 收集所有 text parts 中的文本
                 $text = '';
@@ -107,12 +133,23 @@ class GeminiAdapter extends BaseAdapter
                     if (isset($part['text'])) {
                         $text .= $part['text'];
                     }
+                    // 函数调用是有效输出（空流检测豁免，避免工具调用流被误判为空流）
+                    if (isset($part['functionCall'])) {
+                        $hasDeltaOutput = true;
+                    }
                 }
 
                 if ($text !== '') {
+                    $hasDeltaOutput = true;
                     yield CanonicalStreamEvent::deltaText($text);
                 }
             }
+        }
+
+        // 空流检测（对齐宝塔"API 无任何返回抛异常"防护思路）：
+        // 流结束无任何有效内容时抛异常触发降级，而非透传空流
+        if (!$hasDeltaOutput) {
+            throw new \RuntimeException('上游空流：流结束无任何 delta 内容');
         }
 
         yield CanonicalStreamEvent::messageEnd('stop');

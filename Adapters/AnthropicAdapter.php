@@ -70,6 +70,9 @@ class AnthropicAdapter extends BaseAdapter
         // Anthropic stop_reason: end_turn→stop, max_tokens→length, stop_sequence→stop, tool_use→tool_calls
         $stopReason = null;
 
+        // 是否输出过任何有效内容（text_delta / tool_use 块）—— 空流检测用
+        $hasDeltaOutput = false;
+
         // keep-alive 机制：上游长时间无数据时定期 yield SSE 注释行
         // 防止 Nginx fastcgi_read_timeout / 反向代理 / 客户端因空闲超时关闭连接
         $lastDataTime = microtime(true);
@@ -115,6 +118,14 @@ class AnthropicAdapter extends BaseAdapter
                     continue;
                 }
 
+                // 流内错误检测：error 事件在 messageStart 输出前拦截抛异常，
+                // 走上层降级链换渠道（错误为首事件时异常在 rewind() 阶段抛出直接触发降级）；
+                // yield error 事件仅能把错误透传给客户端，无法触发渠道切换
+                if ($eventType === 'error') {
+                    $errMessage = (string) ($data['error']['message'] ?? '');
+                    throw new \RuntimeException('上游流内错误: ' . ($errMessage !== '' ? $errMessage : '未知错误'));
+                }
+
                 if (!$started) {
                     $started = true;
                     yield CanonicalStreamEvent::messageStart($messageId, $model);
@@ -125,6 +136,10 @@ class AnthropicAdapter extends BaseAdapter
                         $block = $data['content_block'] ?? [];
                         $blockIndex = $data['index'] ?? 0;
                         $contentBlocks[$blockIndex] = $block;
+                        // 工具调用块是有效输出，空流检测豁免（避免工具调用流被误判为空流）
+                        if (($block['type'] ?? '') === 'tool_use') {
+                            $hasDeltaOutput = true;
+                        }
                         break;
 
                     case 'content_block_delta':
@@ -132,6 +147,7 @@ class AnthropicAdapter extends BaseAdapter
                         $deltaType = $delta['type'] ?? '';
 
                         if ($deltaType === 'text_delta') {
+                            $hasDeltaOutput = true;
                             yield CanonicalStreamEvent::deltaText((string) ($delta['text'] ?? ''));
                         }
                         break;
@@ -154,15 +170,12 @@ class AnthropicAdapter extends BaseAdapter
                         break;
 
                     case 'message_stop':
+                        // 空流检测：正常结束但无任何有效内容时抛异常触发降级，而非透传空流
+                        if (!$hasDeltaOutput) {
+                            throw new \RuntimeException('上游空流：流结束无任何 delta 内容');
+                        }
                         yield CanonicalStreamEvent::messageEnd($this->mapStopReason($stopReason));
                         $ended = true;
-                        return;
-
-                    case 'error':
-                        yield CanonicalStreamEvent::error(
-                            $data['error']['message'] ?? '未知错误',
-                            (int) ($data['error']['code'] ?? 500),
-                        );
                         return;
                 }
             }
@@ -173,6 +186,13 @@ class AnthropicAdapter extends BaseAdapter
         // "Cannot traverse an already closed generator" 错误
         if ($started && !$ended) {
             yield CanonicalStreamEvent::messageEnd($this->mapStopReason($stopReason));
+        }
+
+        // 空流检测（对齐宝塔"API 无任何返回抛异常"防护思路）：
+        // 流结束无任何有效内容时抛异常触发降级；完全空流（无任何事件）
+        // 时异常在 rewind() 阶段抛出、被降级循环捕获换渠道
+        if (!$hasDeltaOutput) {
+            throw new \RuntimeException('上游空流：流结束无任何 delta 内容');
         }
     }
 

@@ -82,9 +82,24 @@ class StreamFormatter
             }
 
             if ($event->type === 'error') {
+                // 错误 chunk 补全 OpenAI 格式结构（id/object/created/model/choices）：
+                // 仅含 error 字段的裸 chunk 会让严格按 OpenAI 协议解析的客户端解码失败
                 yield "data: " . json_encode([
-                    'error' => $event->data,
-                ]) . "\n\n";
+                    'id' => $this->lastId,
+                    'object' => 'chat.completion.chunk',
+                    'created' => time(),
+                    'model' => $this->lastModel,
+                    'choices' => [[
+                        'index' => 0,
+                        'delta' => new \stdClass(),
+                        'finish_reason' => 'stop',
+                    ]],
+                    'error' => [
+                        'message' => $event->data['message'] ?? '',
+                        'type' => 'proxy_error',
+                        'code' => $event->data['code'] ?? 503,
+                    ],
+                ], JSON_UNESCAPED_UNICODE) . "\n\n";
                 yield "data: [DONE]\n\n";
                 return;
             }

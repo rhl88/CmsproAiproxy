@@ -777,8 +777,9 @@ class ProxyService
         $continuationCount = 0;       // 当前续接次数
         $accumulatedContent = '';     // 累积的文本输出（用于续接时拼接 assistant 消息）
         $totalOutputContent = '';     // 全部输出文本（含续接前内容，用于 usage 估算）
+        $hasDeltaOutput = false;      // 是否输出过任何 delta 内容（text/thinking/tool_call），空流检测用
 
-        return response()->stream(function () use ($generator, $params, $requestId, $channel, $model, $mapping, $clientIp, $startTime, $isFallback, $quotaService, $circuitBreaker, $apiKey, $clientProtocol, $quotaMultiplier, $keyIndex, $adapter, $maxContinuations, &$errorMessage, &$usage, &$finishReason, &$continuationCount, &$accumulatedContent, &$totalOutputContent) {
+        return response()->stream(function () use ($generator, $params, $requestId, $channel, $model, $mapping, $clientIp, $startTime, $isFallback, $quotaService, $circuitBreaker, $apiKey, $clientProtocol, $quotaMultiplier, $keyIndex, $adapter, $maxContinuations, &$errorMessage, &$usage, &$finishReason, &$continuationCount, &$accumulatedContent, &$totalOutputContent, &$hasDeltaOutput) {
             // 关闭所有 PHP 输出缓冲层，确保 SSE 数据即时发送
             // PHP-FPM 默认 output_buffering=4096，会缓冲小块 SSE 数据，
             // 导致客户端在等待期间收不到任何字节，触发超时重试
@@ -850,29 +851,25 @@ class ProxyService
 
                             // 收集文本内容用于续接（deltaText 事件携带文本片段）
                             if ($chunk->type === 'delta_text') {
-                                $accumulatedContent .= $chunk->data['text'] ?? '';
+                                $accumulatedContent .= $chunk->data['content'] ?? '';
+                                $hasDeltaOutput = true;
                             }
 
                             // 推理模型的思考文本仅纳入 usage 估算（不参与续接拼接）
                             if ($chunk->type === 'delta_thinking') {
                                 $totalOutputContent .= $chunk->data['content'] ?? '';
+                                $hasDeltaOutput = true;
                             }
 
-                            $output = $this->formatStreamEvent($formatter, $chunk, $clientProtocol);
-                            foreach ($output as $line) {
-                                echo $line;
-                                flush();
+                            // 工具调用增量同样属于有效输出（空流检测不误伤纯工具调用流）
+                            if ($chunk->type === 'delta_tool_call') {
+                                $hasDeltaOutput = true;
                             }
 
-                            if ($chunk->type === 'usage') {
-                                $usage = [
-                                    'prompt_tokens' => $chunk->data['prompt_tokens'],
-                                    'completion_tokens' => $chunk->data['completion_tokens'],
-                                    'total_tokens' => $chunk->data['total_tokens'],
-                                ];
-                            }
-
-                            // 检测 finish_reason=length：输出被 max_tokens 截断，需要续接
+                            // message_end 必须先于格式化输出处理：
+                            // 1. 续接场景跳过输出（不发 finish chunk 和 [DONE]），续接流结束后才统一收尾，
+                            //    客户端看到的是单条连续流，不会收到"已结束+新数据"的矛盾流
+                            // 2. 空流场景直接抛异常走流内错误处理，避免透传空流导致客户端解码报错
                             if ($chunk->type === 'message_end') {
                                 $finishReason = $chunk->data['finish_reason'] ?? null;
 
@@ -915,8 +912,30 @@ class ProxyService
 
                                     // 标记需要继续外层循环（迭代新的 Generator）
                                     $needContinuation = true;
-                                    break;  // 跳出内层 foreach，外层 while 继续迭代新 Generator
+                                    break;  // 跳出内层 foreach 且跳过 message_end 输出，外层 while 续接
                                 }
+
+                                // 空流检测（对齐宝塔"API 无任何返回抛异常"防护思路）：
+                                // 流结束无任何 delta 内容（text/thinking/tool_call 均无）时，
+                                // 不发 finish chunk 和 [DONE]，直接抛异常走流内错误处理；
+                                // 完全空流（无任何事件）已在 Adapter 层 rewind() 阶段抛出并触发渠道降级
+                                if (!$hasDeltaOutput) {
+                                    throw new \RuntimeException('上游空流：流结束无任何 delta 内容');
+                                }
+                            }
+
+                            $output = $this->formatStreamEvent($formatter, $chunk, $clientProtocol);
+                            foreach ($output as $line) {
+                                echo $line;
+                                flush();
+                            }
+
+                            if ($chunk->type === 'usage') {
+                                $usage = [
+                                    'prompt_tokens' => $chunk->data['prompt_tokens'],
+                                    'completion_tokens' => $chunk->data['completion_tokens'],
+                                    'total_tokens' => $chunk->data['total_tokens'],
+                                ];
                             }
                         }
                     }
@@ -925,9 +944,14 @@ class ProxyService
                 $errorMessage = $e->getMessage();
                 // 流式输出阶段失败：计入渠道熔断（与非流式失败同等对待，避免流式渠道永不熔断）
                 $circuitBreaker->recordAttempt($channel, false);
-                echo 'data: ' . json_encode(['error' => ['message' => $errorMessage, 'type' => 'proxy_error', 'code' => 503]]) . "\n\n";
-                echo 'data: [DONE]' . "\n\n";
-                flush();
+
+                // 错误 chunk 按客户端协议输出并补全 OpenAI 格式结构（id/object/created/model/choices + error）：
+                // 仅含 error 字段的裸 chunk 会让严格按 OpenAI 协议解析的客户端解码失败
+                $errorEvent = CanonicalStreamEvent::error($errorMessage, 503);
+                foreach ($this->formatStreamEvent($formatter, $errorEvent, $clientProtocol) as $line) {
+                    echo $line;
+                    flush();
+                }
             }
 
             $duration = (int) ((microtime(true) - $startTime) * 1000);
