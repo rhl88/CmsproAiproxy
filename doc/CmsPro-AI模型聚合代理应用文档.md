@@ -620,9 +620,10 @@ HTTP 传输层
 2. 根据 client_protocol 记录入站协议类型
 3. Ability 表路由主渠道 + 候选渠道（未命中时回退 model_mappings 排序），
    单请求跨渠道+跨Key上游尝试总数受「单请求最大尝试次数」预算约束（默认 6 次）
+   → 会话亲和（粘性）调度重排候选顺序（v3.14.0 起，见下节）
 4. 遍历渠道：
    a. 根据渠道的 upstream_protocol 选择出站适配器
-   b. 检查熔断状态、渠道级限流冷却、可用 Key 数（无 Key 渠道跳过且不占降级次数）
+   b. 检查熔断状态、渠道级限流冷却、供应商级限流冷却、可用 Key 数（无 Key 渠道跳过且不占降级次数）
    c. 检查该渠道+模型的配额是否可用
       - 配额足够 → 继续
       - 配额用完 → 记录日志，跳过该渠道，尝试下一个
@@ -637,6 +638,7 @@ HTTP 传输层
 | 429 类型 | 判定 | 处理方式 |
 |------|------|----------|
 | 普通 rate_limit（含 rpm exhausted） | 错误体未命中额度耗尽标识 | 渠道级限流冷却（60 秒或 Retry-After，上限 1 小时），当前 Key 短期禁用，直接降级渠道，不逐 Key 硬闯 |
+| 供应商级（IP级）限流 | 60 秒窗口内同一 api_base host 出现 ≥2 个不同渠道 429（v3.14.0 起） | 该供应商全部渠道统一冷却（60 秒或 Retry-After，上限 1 小时），冷却期内直接降级其他供应商；跨供应商降级时豁免退避等待立即请求 |
 | 额度耗尽（quota） | error.code/type 含 insufficient_quota 等，或 message 含明确额度短语 | 当前 Key 按配额窗口禁用（默认 330 分钟）；连续 2 个 Key 命中即判定组级配额耗尽，渠道冷却止损后降级 |
 
 降级场景示例：
@@ -650,6 +652,21 @@ HTTP 传输层
 | 配额已用完 | 自动切到备用渠道 |
 | 主渠道 API 返回 400/404 | 跳过同渠道 Key 切换，直接降级到备用渠道（400 与 Key 无关；中转渠道自身故障也常返回 400，换渠道可能成功；若真是参数错误，试完候选渠道后仍返回错误） |
 | 所有渠道均不可用 | 返回 503 错误 |
+
+### 会话亲和（粘性）调度（v3.14.0 起）
+
+对**所有渠道通用**的调度机制（非针对特定供应商），背景：上游供应商（如 sensenova 等免费平台）多按 IP 级限流，单用户单会话低频客户端（如宝塔面板一次一问）可正常使用，而代理多渠道高频轮询极易触发 429。机制三点：
+
+| 机制 | 说明 |
+|------|------|
+| 同一会话粘住同一渠道 | 会话指纹 = 客户端身份（API Key ID，无 Key 时退化为 IP）+ 首条非 system 消息内容（截断 256 字符）。多轮对话历史前缀稳定 → 各轮指纹一致 → 始终路由到同一渠道，对上游等效"单用户单会话低频请求" |
+| 新会话无感分散 | 新会话优先分配"当前活跃会话数最少"的候选渠道（平局保持优先级顺序），避免全部流量压在同一渠道放大请求频率 |
+| 降级成功后重绑 | 粘住渠道失败降级到其他渠道成功时，会话自动粘到实际成功渠道（下轮请求直接首选可用渠道，不重复撞已失败渠道） |
+
+运行细节：
+- 绑定与计数存于 Cache 运行态（无需持久化），会话 TTL 默认 60 分钟、命中即滑动续期；空闲超时后自动释放渠道占用重新分配
+- 绑定渠道被禁用/冷却时走降级链不受影响（粘性只决定首选顺序，不跳过健康检查）；绑定渠道彻底移出候选列表时清理旧绑定重新分配
+- 设置页「代理设置」提供「会话粘性调度」开关（默认开启）与「会话粘性时长」配置；关闭后回归纯优先级调度
 
 ---
 
@@ -1278,3 +1295,5 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.12.3 | 2026-08-16 | 修复无 Key 兜底路径同优先级渠道死顺序导致流量集中（实测 glm-5.2：日志流量全在渠道 117/122，34-42 九个渠道零流量）：无 API Key 请求（管理后台接口测试页发起）group=default 在 Ability 表无记录，getChannel 返回 null 后走 resolveMappings 兜底，而分类下 11 个渠道映射 priority 全部为 0，ORDER BY priority DESC 同值时按固定顺序返回（ID 反序），降级链始终从 122/117 开始且它们成功率高，后排渠道永远不被触达（max_fallback_channels=20 预算充足非截断问题）。修复：resolveMappings 两个分支（分类映射/渠道模型匹配）查询后新增 shuffleSamePriority——按 priority 分组、层级间保持降序、组内随机打散，同级渠道均匀分摊流量（带 Key 的 Ability 路由本就健康加权随机不受影响）。测试：新增 ResolveMappingsShuffleTest 3 用例（分类同级首渠道打散、优先级层级顺序保持、渠道模型分支打散），全量 141 测试/599 断言通过 |
 | 3.13.0 | 2026-08-16 | 额度规则完整性修复（无感切换，已有配置无需变更自动生效）：核查发现额度页三类规则仅部分接入执行链路——requests 完整（预检+消费）、tokens 半应用（仅成功后消费扣减、无预检拦截，额度耗尽后请求仍放行仅静默不扣）、rpm 完全未应用（整条代理链路对 quota 表零次 rpm 检查/消费调用，实际限速依赖全局 channel_min_interval 手工折算，与额度页配置脱节）。修复三处：① ProxyService 渠道预检由仅 requests 扩展为 requests+tokens 双类型循环，tokens 超限同样跳过渠道降级下一渠道（语义与 requests 一致）；② ChannelKeyService::acquireChannelSlot 新增 resolveChannelGate——优先读额度页 rpm 记录按 60/rpm 折算最小请求间隔（模型级记录优先、闸门为渠道+模型维度独立 key，渠道级记录次之），与全局 channel_min_interval 取更严格者（间隔更大），quota_limit<=0 视为不限速，查询/缓存异常降级为不限速，调用点传入 actual_model；③ 密钥级额度对称补齐：ApiKeyQuotaService 新增 acquireRpmSlot（密钥级 rpm 记录同样按 60/rpm 互斥窗口限频），ProxyService 入口处单次抢占（避免渠道降级重试重复计数）超频返回 429 rate_limited，密钥预检由仅 requests 扩展为 requests+tokens。上线影响评估：生产库 tokens 记录 9 条全部未耗尽（预检零误伤）、rpm 记录 9 条为渠道 34-42 的 rpm=5（修复后按 12 秒闸门真正生效，正是配置本意）、密钥级额度表无记录（零影响）。测试：新增 QuotaEnforcementTest 10 用例（渠道 tokens 耗尽跳过/未耗尽放行/全耗尽 503、渠道级 rpm 折算闸门、模型级 rpm 优先、无记录不限速、limit=0 不限速、密钥 tokens 429、密钥 rpm 限频、密钥无记录不受影响），全量 151 测试/622 断言通过 |
 | 3.13.1 | 2026-08-18 | 修复额度页 tokens/rpm 记录「已使用/剩余额度」恒不更新（用户实测报告）。根因有二：① QuotaService::consumeQuota 的条件原子更新 quota_used+amount<=quota_limit 意在防超卖，但 tokens 语义下生产实测（渠道 34-42 配置 limit=2000 的 1 分钟滚动窗口，单次 glm-5.2 请求实际用量 2.6万~29.7万 tokens）条件永不满足，记账被吞、used 恒 0（update_time 因 maybeResetQuota 窗口归零仍在跳动，极具迷惑性）；② rpm 类型此前无任何消费调用，闸门放行不计次，rpm 记录 used 恒 0。修复：① consumeQuota 改为无条件原子递增如实记账（成功调用的用量是既成事实，超限也累计；是否放行的拦截职责在 checkQuota 预检，记账与拦截职责分离），remaining 二次同步 max(0,...) 防负数；② ChannelKeyService::acquireChannelSlot 过闸后对命中的 rpm 记录（模型级命中记模型级、渠道级命中记渠道级）consumeQuota('rpm') 计数，ApiKeyQuotaService::acquireRpmSlot 过闸后同样计数，窗口归零由 maybeResetQuota 按记录的重置规则处理；③ 确认并固化并行语义：同渠道同作用域 tokens 与 rpm 两条记录并行生效、独立记账（tokens 走预检+消费、rpm 走闸门+过闸计数，互不干扰）。测试：QuotaEnforcementTest 新增 5 用例（单次超上限如实记账、渠道 rpm 过闸递增、模型级计数不污染渠道级、密钥 rpm 过闸递增、同作用域并行独立执行），全量 156 测试/638 断言通过 |
+| 3.13.2 | 2026-08-16 | GeminiAdapter 新增 SSE keep-alive 心跳（每 15 秒）：此前 OpenAICompatibleAdapter 与 AnthropicAdapter 已有该机制，Gemini 流式通道缺失，上游长时间思考（如深度推理）时 Nginx fastcgi_read_timeout（默认 300s）到期断开连接，客户端收到截断的 SSE 流报 Transport error: error decoding response body。补齐后三个适配器行为一致，长思考场景连接保持活跃 |
+| 3.14.0 | 2026-08-19 | ① 新增供应商级（IP级）限流协同冷却（实测 sensenova token.sensenova.cn 免费平台：9 个日日新渠道共 272 次 429、单渠道失败率 30-50%，且降级链中不同账号渠道在数秒内连环 429——上游按出口 IP 限流，账号无关）。根因：渠道级冷却（rate_limited_until）只冷却单个渠道，降级链会继续撞同 api_base 的其他渠道，每个渠道独立 60 秒冷却但 9 渠道轮换持续打上游。修复：CircuitBreakerService 新增供应商级方法（recordVendor429/markVendorRateLimited/isVendorRateLimited，Cache 按 api_base host 维度存储）——60 秒窗口内同供应商 ≥2 个不同渠道 429 即判定供应商级限流，该供应商全部渠道统一冷却（同渠道重复 429 渠道去重只计一次；仅 1 个渠道 429 视为账号级限流不误伤多 org 供应商）；ProxyService 降级循环新增供应商级冷却检查（跳过不占尝试预算）；429 冷却时长补齐遵循上游 Retry-After 头；跨供应商退避豁免：429 来源与下一渠道不同供应商时跳过退避等待立即请求，同供应商保持递增退避。② 新增会话亲和（粘性）调度（对全部渠道通用）：同一会话（指纹=客户端身份 API Key ID/IP + 首条非 system 消息，多轮对话历史前缀稳定）始终路由到同一渠道，对上游等效"单用户单会话低频请求"从源头避免触发 IP 级限流（宝塔面板等单会话低频客户端可顺利使用的原因）；新会话自动分配当前活跃会话最少的渠道分散流量；粘住渠道失败降级成功后无感切换到实际成功渠道。绑定与计数存 Cache 运行态（TTL 默认 60 分钟滑动续期，设置页「会话粘性调度」开关与「会话粘性时长」可配置）。测试：新增 VendorRateLimitTest 8 用例与 SessionAffinityTest 9 用例（指纹多轮稳定、最少会话分配、粘住提位、绑定失效重分配、rebind 迁移/幂等、集成粘住与分散、关闭开关回归优先级），全量 178 测试/700 断言通过 |

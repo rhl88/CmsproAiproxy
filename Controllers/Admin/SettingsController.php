@@ -19,7 +19,7 @@ class SettingsController extends Controller
         $keys = ['api_key', 'global_timeout', 'max_fallback_channels', 'log_retention_days', 'enable_stats', 'verify_ssl',
                  'user_key_enabled', 'user_key_max_count', 'key_min_interval', 'user_key_groups',
                  'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit',
-                 'debug_logs', 'auto_priority_enabled'];
+                 'debug_logs', 'auto_priority_enabled', 'sticky_session_enabled', 'sticky_session_ttl'];
 
         foreach ($keys as $key) {
             $item = ConfigItem::where('code', 'app_cmspro_aiproxy_' . $key)->first();
@@ -62,14 +62,14 @@ class SettingsController extends Controller
             if (in_array($key, ['api_key', 'global_timeout', 'max_fallback_channels', 'log_retention_days', 'enable_stats', 'verify_ssl',
                                  'user_key_enabled', 'user_key_max_count', 'key_min_interval', 'user_key_groups',
                                  'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit',
-                                 'auto_priority_enabled'])) {
+                                 'auto_priority_enabled', 'sticky_session_enabled', 'sticky_session_ttl'])) {
                 // 允许申请用户组：数组转为逗号分隔的组ID字符串存储
                 if ($key === 'user_key_groups' && is_array($value)) {
                     $value = implode(',', array_filter($value, 'is_numeric'));
                 }
                 $type = match ($key) {
                     'api_key' => 'password',
-                    'global_timeout', 'max_fallback_channels', 'log_retention_days', 'user_key_max_count', 'key_min_interval', 'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit' => 'number',
+                    'global_timeout', 'max_fallback_channels', 'log_retention_days', 'user_key_max_count', 'key_min_interval', 'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit', 'sticky_session_ttl' => 'number',
                     default => 'text',
                 };
 

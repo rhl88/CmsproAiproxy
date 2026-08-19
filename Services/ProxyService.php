@@ -22,6 +22,7 @@ use App\Apps\CmsproAiproxy\Models\Log;
 use App\Apps\CmsproAiproxy\Models\ModelMapping;
 use App\Apps\CmsproAiproxy\Services\ApiKeyQuotaService;
 use App\Apps\CmsproAiproxy\Services\QuotaService;
+use App\Apps\CmsproAiproxy\Services\SessionAffinityService;
 use App\Models\ConfigItem;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log as LaravelLog;
@@ -99,6 +100,19 @@ class ProxyService
             return $this->errorResponse('model_not_found', "模型 '{$model}' 没有可用的渠道映射", 404);
         }
 
+        // ===== 会话亲和（粘性）调度 =====
+        // 同一会话粘住同一渠道（对上游等效"单用户单会话低频请求"，不触发 IP 级限流），
+        // 新会话优先分配当前活跃会话最少的渠道（分散负载，避免流量压在同一渠道放大请求频率）；
+        // 粘住渠道失败降级成功后由 rebind 无感切换到实际成功渠道
+        $sessionAffinity = app(SessionAffinityService::class);
+        $sessionFingerprint = null;
+        if ($sessionAffinity->isEnabled()) {
+            $sessionFingerprint = $sessionAffinity->fingerprint($params, $clientIp, $apiKey);
+            if ($sessionFingerprint !== null) {
+                $mappings = $sessionAffinity->apply($mappings, $sessionFingerprint);
+            }
+        }
+
         $maxFallback = $this->getConfig('max_fallback_channels', 3);
         // 单请求全局尝试预算：跨渠道 + 跨 Key 统一计数，防止 Key 数 × 渠道数的重试风暴
         $maxTotalAttempts = $this->getMaxTotalAttempts();
@@ -109,6 +123,8 @@ class ProxyService
         // 429 短时抖动挂起退避：上游 429 降级后暂不等待，直到确定要向下一可用渠道发请求时再递增等待，
         // 避免对"后续渠道全部冷却/无 Key"的无效场景空等
         $pendingRateLimitBackoff = 0;
+        // 429 来源供应商标识（vendor key）：跨供应商降级时豁免退避等待
+        $rateLimitBackoffVendorKey = null;
         $circuitBreaker = app(CircuitBreakerService::class);
         $keyService = app(ChannelKeyService::class);
 
@@ -130,6 +146,13 @@ class ProxyService
             // 渠道级限流冷却检查（上游 429 共享限流，冷却期跳过该渠道）
             if ($circuitBreaker->isRateLimited($channel)) {
                 $lastError = $lastError ?? new \RuntimeException('渠道处于限流冷却期，跳过');
+                continue;
+            }
+
+            // 供应商级限流冷却检查：同一 api_base 上游（如 sensenova 按出口 IP 限流）整体冷却时，
+            // 跳过该供应商全部渠道直接降级其他供应商，避免降级链连环 429 烧光尝试预算
+            if ($circuitBreaker->isVendorRateLimited($channel)) {
+                $lastError = $lastError ?? new \RuntimeException('供应商处于限流冷却期，跳过该渠道');
                 continue;
             }
 
@@ -177,14 +200,18 @@ class ProxyService
             // 前序渠道因 429 降级时，在确定要向当前渠道发请求后按递增秒数等待，
             // 让上游短限流窗口（秒级~十秒级）过去再尝试，提高降级成功率
             if ($pendingRateLimitBackoff > 0) {
-                $backoffSeconds = $this->getRateLimitBackoffSeconds($pendingRateLimitBackoff);
-                $this->debugLog('warning', 'AI代理429降级退避等待', [
-                    'model' => $model,
-                    'channel' => $channel->name,
-                    'backoff_seconds' => $backoffSeconds,
-                    'rate_limit_fallbacks' => $pendingRateLimitBackoff,
-                ]);
-                sleep($backoffSeconds);
+                // 跨供应商退避豁免：429 来自供应商 A 而当前渠道属于供应商 B 时，
+                // B 未被限流，等待只是白白增加客户端延迟 → 清零退避立即请求
+                if ($this->isSameVendor($channel, $rateLimitBackoffVendorKey)) {
+                    $backoffSeconds = $this->getRateLimitBackoffSeconds($pendingRateLimitBackoff);
+                    $this->debugLog('warning', 'AI代理429降级退避等待', [
+                        'model' => $model,
+                        'channel' => $channel->name,
+                        'backoff_seconds' => $backoffSeconds,
+                        'rate_limit_fallbacks' => $pendingRateLimitBackoff,
+                    ]);
+                    sleep($backoffSeconds);
+                }
                 $pendingRateLimitBackoff = 0;
             }
 
@@ -316,6 +343,9 @@ class ProxyService
                         }
 
                         // 连接建立成功，进入流式输出阶段（之后失败由流内错误处理，无法再降级）
+                        if ($sessionFingerprint !== null) {
+                            $sessionAffinity->rebind($sessionFingerprint, (int) $channel->id);
+                        }
                         return $this->handleStreamResponse($generator, $params, $requestId, $mapping, $model, $clientIp, $startTime, $isFallback, $apiKey, $quotaMultiplier, $adapter->getCurrentKeyIndex(), $adapter);
                     }
 
@@ -324,6 +354,12 @@ class ProxyService
 
                     // 熔断成功
                     $circuitBreaker->recordAttempt($channel, true);
+
+                    // 会话亲和：请求成功即确认渠道可用，粘住该渠道
+                    // （降级到非首选渠道成功时同时完成绑定迁移，下轮直接首选实际可用渠道）
+                    if ($sessionFingerprint !== null) {
+                        $sessionAffinity->rebind($sessionFingerprint, (int) $channel->id);
+                    }
 
                     // 渠道内有 Key 成功：此前 quota 连击不成立（属 Key 级问题），清零共享计数避免误判组级
                     Cache::forget($quotaStreakKey);
@@ -459,17 +495,36 @@ class ProxyService
                     // 429 rate_limit：上游对渠道是"共享限流"（同渠道所有 Key 同时被限），
                     // 切换 Key 重试只会制造海量无效 429 请求 → 不切 Key，标记渠道限流冷却后直接降级渠道
                     if ($errorCode === 429 && !$isQuota429) {
+                        // 优先遵循上游 Retry-After 头（上限 1 小时），无头时渠道级默认 60 秒
+                        $retryAfter = $this->extractRetryAfterSeconds($e);
+                        $rateLimitCooldown = $retryAfter !== null ? min($retryAfter, 3600) : null;
+
                         if (!$circuitBreaker->isRateLimited($channel)) {
-                            $circuitBreaker->markRateLimited($channel);
+                            $circuitBreaker->markRateLimited($channel, $rateLimitCooldown);
                             $this->debugLog('warning', 'AI代理渠道级限流冷却', [
                                 'model' => $model,
                                 'channel' => $channel->name,
+                                'cooldown_seconds' => $rateLimitCooldown,
                                 'error' => $e->getMessage(),
                             ]);
                         }
+
+                        // 供应商级 429 协同：短窗口内同 api_base 多个不同渠道 429，判定为
+                        // 供应商级（IP级）限流 → 该供应商全部渠道统一冷却，降级链不再连环撞墙
+                        if ($circuitBreaker->recordVendor429($channel, $rateLimitCooldown)) {
+                            $this->debugLog('warning', 'AI代理供应商级限流冷却', [
+                                'model' => $model,
+                                'channel' => $channel->name,
+                                'api_base' => $channel->api_base,
+                                'cooldown_seconds' => $rateLimitCooldown,
+                                'error' => $e->getMessage(),
+                            ]);
+                        }
+
                         // 挂起递增退避：sensenova 等上游的 429 常为平台短时过载（秒级~十秒级自愈），
                         // 零退避降级会在数秒内打穿全部候选渠道放大为"所有渠道均不可用"
                         $pendingRateLimitBackoff++;
+                        $rateLimitBackoffVendorKey = $circuitBreaker->vendorKey($channel);
                         $channelFailed = true;
                         $lastError = $e;
                         $isFallback = true;
@@ -1313,6 +1368,23 @@ class ProxyService
         }
 
         return min($rateLimitFallbacks, self::MAX_RATE_LIMIT_BACKOFF_SECONDS);
+    }
+
+    /**
+     * 判断渠道与 429 来源是否同供应商（同 api_base host）
+     *
+     * 退避豁免决策：429 来自供应商 A 而当前渠道属于供应商 B 时无需等待
+     * （B 未被限流，等待只是白白增加客户端延迟）。
+     * 供应商标识缺失时保守返回 true（保持原有退避行为）。
+     */
+    protected function isSameVendor(\App\Apps\CmsproAiproxy\Models\Channel $channel, ?string $vendorKey): bool
+    {
+        if ($vendorKey === null) {
+            return true;
+        }
+
+        $currentKey = app(CircuitBreakerService::class)->vendorKey($channel);
+        return $currentKey === null || $currentKey === $vendorKey;
     }
 
     /**

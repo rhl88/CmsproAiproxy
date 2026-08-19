@@ -8,5 +8,7 @@ return [
         'log_retention_days' => 30,
         'enable_stats' => true,
         'auto_priority_enabled' => false,
+        'sticky_session_enabled' => true,
+        'sticky_session_ttl' => 60,
     ],
 ];

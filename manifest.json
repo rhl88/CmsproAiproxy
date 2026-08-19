@@ -2,7 +2,7 @@
     "id": "cmspro.aiproxy",
     "name": "AI聚合代理",
     "description": "AI模型聚合代理，对接多供应商，支持分类路由、优先级降级、调用统计",
-    "version": "3.13.3",
+    "version": "3.14.0",
     "icon": "fa fa-robot",
     "author": "CmsPro",
     "require": {
@@ -207,6 +207,20 @@
                     "type": "switch",
                     "value": "0",
                     "tips": "开启后每小时根据近1小时成功率与平均耗时自动调整渠道优先级：表现差降级（最多低于手工基线30），恢复后逐步升回基线；手工配置的优先级始终是回升锚点"
+                },
+                {
+                    "name": "sticky_session_enabled",
+                    "title": "会话粘性调度",
+                    "type": "switch",
+                    "value": "1",
+                    "tips": "同一会话（按客户端身份+首条消息识别）始终路由到同一渠道，对上游等效单用户单会话低频请求，避免触发IP级限流；新会话自动分配当前负载最少的渠道分散流量；粘住渠道失败时无感降级并切换"
+                },
+                {
+                    "name": "sticky_session_ttl",
+                    "title": "会话粘性时长",
+                    "type": "number",
+                    "value": "60",
+                    "tips": "单位：分钟，范围1-1440。会话空闲超过该时长后自动释放渠道占用重新分配，期间每次请求自动续期"
                 },
                 {
                     "name": "debug_logs",

@@ -128,6 +128,18 @@
                             <input type="checkbox" name="auto_priority_enabled" lay-skin="switch" lay-text="开启|关闭" lay-filter="auto_priority_enabled">
                             <div class="item-tips">每小时按近1小时成功率与平均耗时自动调整渠道优先级：表现差（成功率&lt;90%或均耗时&gt;15s）降2，恢复后逐步升回；调整始终围绕手工配置的基线（最低低于基线30，回升不超过基线），手工修改渠道优先级即重置基线</div>
                         </div>
+
+                        <div class="settings-item">
+                            <label class="item-label">会话粘性调度</label>
+                            <input type="checkbox" name="sticky_session_enabled" lay-skin="switch" lay-text="开启|关闭" lay-filter="sticky_session_enabled">
+                            <div class="item-tips">同一会话（按客户端身份+首条消息识别）始终路由到同一渠道，对上游等效"单用户单会话低频请求"，避免触发IP级限流；新会话自动分配当前负载最少的渠道分散流量；粘住渠道失败时无感降级并切换。适合上游按IP/平台限流的场景（如免费额度平台）</div>
+                        </div>
+
+                        <div class="settings-item">
+                            <label class="item-label">会话粘性时长</label>
+                            <input type="number" name="sticky_session_ttl" class="layui-input" style="display:inline-block;" min="1" max="1440" placeholder="默认60" value="60">
+                            <div class="item-tips">单位：分钟。会话空闲超过该时长后自动释放渠道占用，重新分配负载最少的渠道（期间每次请求自动续期）</div>
+                        </div>
                     </div>
 
                     <div class="settings-section" style="margin-top:25px;">
@@ -324,6 +336,12 @@ layui.use(['form', 'jquery', 'layer'], function() {
                     if (d.auto_priority_enabled !== undefined) {
                         $('input[name="auto_priority_enabled"]').prop('checked', d.auto_priority_enabled == '1' || d.auto_priority_enabled === true);
                     }
+                    if (d.sticky_session_enabled !== undefined) {
+                        $('input[name="sticky_session_enabled"]').prop('checked', d.sticky_session_enabled == '1' || d.sticky_session_enabled === '' || d.sticky_session_enabled === true);
+                    }
+                    if (d.sticky_session_ttl !== undefined) {
+                        $('input[name="sticky_session_ttl"]').val(d.sticky_session_ttl || 60);
+                    }
                     if (d.user_key_enabled !== undefined) {
                         var keyEnabled = d.user_key_enabled == '1' || d.user_key_enabled === true;
                         $('input[name="user_key_enabled"]').prop('checked', keyEnabled);
@@ -365,6 +383,9 @@ layui.use(['form', 'jquery', 'layer'], function() {
         else field.debug_logs = '1';
         if (!field.auto_priority_enabled) field.auto_priority_enabled = '0';
         else field.auto_priority_enabled = '1';
+        if (!field.sticky_session_enabled) field.sticky_session_enabled = '0';
+        else field.sticky_session_enabled = '1';
+        if (!field.sticky_session_ttl) field.sticky_session_ttl = '60';
         if (!field.user_key_enabled) field.user_key_enabled = '0';
         else field.user_key_enabled = '1';
         if (!field.user_key_max_count) field.user_key_max_count = '5';
