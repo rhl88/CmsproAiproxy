@@ -152,10 +152,11 @@ layui.use(['form', 'layer', 'jquery', 'laydate'], function() {
     var copyId = getUrlParam('copy_id');
     var isCopy = !!copyId;
 
-    // 加载渠道列表
+    // 加载渠道列表（只加载启用的渠道）
     $.ajax({
-        url: '/admin/cmspro/aiproxy/api/channels',
+        url: '/admin/cmspro/aiproxy/api/channels/all',
         type: 'GET',
+        data: { status: 1 },
         dataType: 'json',
         success: function(res) {
             if (res.code === 0 && res.data) {

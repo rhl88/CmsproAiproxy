@@ -31,6 +31,7 @@
                         <button class="layui-btn layui-btn-sm" lay-submit lay-filter="btnSearch"><i class="fa fa-search"></i> 查询</button>
                         <button type="reset" class="layui-btn layui-btn-sm layui-btn-primary"><i class="fa fa-refresh"></i> 重置</button>
                         <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" id="btnAdd"><i class="fa fa-plus"></i> 新增</button>
+                        <button type="button" class="layui-btn layui-btn-sm layui-btn-danger" id="btnBatchDelete"><i class="fa fa-trash"></i> 批量删除</button>
                     </div>
                 </div>
             </form>
@@ -284,6 +285,41 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function() {
             area: ['550px', '500px'],
             content: '/admin/cmspro/aiproxy/quotas/form',
             end: function() { table.reload('quota-table'); }
+        });
+    });
+
+    // 批量删除
+    $('#btnBatchDelete').on('click', function() {
+        var checkStatus = table.checkStatus('quota-table');
+        var selectedData = checkStatus.data;
+        if (selectedData.length === 0) {
+            layer.msg('请至少选择一条要删除的记录', { icon: 2 });
+            return;
+        }
+        var ids = selectedData.map(function(item) { return item.id; });
+        layer.confirm('确定要删除选中的 ' + ids.length + ' 条额度配置吗？', { icon: 3, title: '批量删除确认' }, function(index) {
+            layer.close(index);
+            var loadIdx = layer.load(1);
+            $.ajax({
+                url: '/admin/cmspro/aiproxy/api/quotas/batch-delete',
+                type: 'POST',
+                data: { ids: ids },
+                dataType: 'json',
+                success: function(res) {
+                    layer.close(loadIdx);
+                    if (res.code === 0) {
+                        layer.msg('删除成功，共删除 ' + (res.data && res.data.deleted_count ? res.data.deleted_count : ids.length) + ' 条记录', { icon: 1 }, function() {
+                            table.reload('quota-table');
+                        });
+                    } else {
+                        layer.msg(res.message || '删除失败', { icon: 2 });
+                    }
+                },
+                error: function() {
+                    layer.close(loadIdx);
+                    layer.msg('请求失败，请稍后重试', { icon: 2 });
+                }
+            });
         });
     });
 

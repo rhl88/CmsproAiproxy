@@ -123,11 +123,12 @@ layui.use(['table', 'form', 'jquery', 'layer', 'dropdown'], function(){
     });
 
     // 加载搜索栏渠道下拉选项（不限状态：停用/未配置模型的渠道也可能存在历史映射，需可筛选）
-    $.get('/admin/cmspro/aiproxy/api/channels', { page: 1, limit: 200 }, function(r) {
-        if (r.code === 0 && r.data && r.data.items) {
+    $.get('/admin/cmspro/aiproxy/api/channels/all', function(r) {
+        if (r.code === 0 && r.data) {
+            var items = r.data.items || r.data || [];
             var html = '<option value="">全部渠道</option>';
-            for (var i = 0; i < r.data.items.length; i++) {
-                html += '<option value="' + r.data.items[i].id + '">' + r.data.items[i].name + '</option>';
+            for (var i = 0; i < items.length; i++) {
+                html += '<option value="' + items[i].id + '">' + items[i].name + '</option>';
             }
             $('#searchChannel').html(html);
             form.render('select');

@@ -42,7 +42,7 @@ class QuotaService
 
     public function create(array $data): array
     {
-        $data['quota_remaining'] = $data['quota_limit'] - ($data['quota_used'] ?? 0);
+        $data['quota_remaining'] = max(0, $data['quota_limit'] - ($data['quota_used'] ?? 0));
         $item = Quota::create($data);
         $item->load('channel');
         return ApiResponse::success($this->formatItem($item));
@@ -56,7 +56,7 @@ class QuotaService
         }
 
         if (isset($data['quota_limit'])) {
-            $data['quota_remaining'] = $data['quota_limit'] - $item->quota_used;
+            $data['quota_remaining'] = max(0, $data['quota_limit'] - $item->quota_used);
         }
 
         $item->update($data);
@@ -73,6 +73,19 @@ class QuotaService
 
         $item->delete();
         return ApiResponse::success();
+    }
+
+    public function batchDelete(array $ids): array
+    {
+        $items = Quota::whereIn('id', $ids)->get();
+        if ($items->isEmpty()) {
+            return ApiResponse::error(50002, '未找到要删除的额度记录');
+        }
+
+        $deletedCount = $items->count();
+        Quota::whereIn('id', $ids)->delete();
+        
+        return ApiResponse::success(['deleted_count' => $deletedCount]);
     }
 
     /**

@@ -83,6 +83,7 @@ Route::prefix('api')->group(function () {
         Route::get('{id}/key-usage', 'keyUsage');
         Route::get('{id}', 'show');
         Route::post('/', 'store');
+        Route::post('batch-delete', 'batchDelete');
         Route::put('{id}', 'update');
         Route::delete('{id}', 'destroy');
     });

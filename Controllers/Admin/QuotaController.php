@@ -18,4 +18,11 @@ class QuotaController extends Controller
     public function store(Request $request) { return response()->json($this->service->create($request->all())); }
     public function update(Request $request, int $id) { return response()->json($this->service->update($id, $request->all())); }
     public function destroy(int $id) { return response()->json($this->service->delete($id)); }
+    public function batchDelete(Request $request) {
+        $ids = $request->input('ids', []);
+        if (empty($ids)) {
+            return response()->json(['code' => 400, 'message' => '请选择要删除的记录']);
+        }
+        return response()->json($this->service->batchDelete($ids));
+    }
 }
