@@ -306,5 +306,5 @@
             "code": "cmspro.aiproxy.settings.manage",
             "name": "管理代理设置"
         }
-    ]
+    ],    "runtime_files": []
 }
