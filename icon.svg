@@ -1,16 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="14" y="18" width="36" height="30" rx="6" fill="#3B82F6"/>
-  <circle cx="25" cy="33" r="4" fill="#FFFFFF"/>
-  <circle cx="39" cy="33" r="4" fill="#FFFFFF"/>
-  <circle cx="25" cy="33" r="2" fill="#1E40AF"/>
-  <circle cx="39" cy="33" r="2" fill="#1E40AF"/>
-  <rect x="26" y="40" width="12" height="3" rx="1.5" fill="#FFFFFF"/>
-  <rect x="8" y="28" width="6" height="10" rx="3" fill="#3B82F6"/>
-  <rect x="50" y="28" width="6" height="10" rx="3" fill="#3B82F6"/>
-  <rect x="22" y="10" width="4" height="10" rx="2" fill="#3B82F6"/>
-  <rect x="38" y="10" width="4" height="10" rx="2" fill="#3B82F6"/>
-  <circle cx="24" cy="9" r="3" fill="#60A5FA"/>
-  <circle cx="40" cy="9" r="3" fill="#60A5FA"/>
-  <rect x="18" y="48" width="8" height="8" rx="2" fill="#3B82F6"/>
-  <rect x="38" y="48" width="8" height="8" rx="2" fill="#3B82F6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-labelledby="iconTitle">
+  <title id="iconTitle">AI 聚合代理</title>
+  <defs>
+    <!-- 背景主渐变：对角蓝，与系统蓝色系应用图标成套 -->
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5B9BFF"/>
+      <stop offset="0.55" stop-color="#2E6BE6"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <!-- 顶部柔光：营造玻璃质感的光照方向 -->
+    <radialGradient id="gloss" cx="0.5" cy="0" r="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.2"/>
+      <stop offset="0.65" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 图形投影：让白色线稿从背景上浮起 -->
+    <filter id="glyphShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0B2E7A" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- 背景容器 -->
+  <rect width="120" height="120" rx="26" fill="url(#bgGrad)"/>
+  <rect width="120" height="120" rx="26" fill="url(#gloss)"/>
+
+  <!-- 机器人主体（白色线稿 + 投影；整体下移使构图垂直居中） -->
+  <g transform="translate(0,10)" filter="url(#glyphShadow)" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- 天线杆 -->
+    <path d="M60 38 V28"/>
+    <!-- 信号弧（呼应"转发/代理"语义，外层弧半透明弱化） -->
+    <path d="M52 15 A 9 9 0 0 1 68 15" stroke-width="5" stroke-opacity="0.9"/>
+    <path d="M47 10 A 15 15 0 0 1 73 10" stroke-width="5" stroke-opacity="0.45"/>
+    <!-- 头部：半透明填充增加体积层次 -->
+    <rect x="34" y="38" width="52" height="38" rx="10" fill="#FFFFFF" fill-opacity="0.14"/>
+    <!-- 左右耳 -->
+    <path d="M26 50 v12"/>
+    <path d="M94 50 v12"/>
+    <!-- 嘴 -->
+    <path d="M52 66 H68"/>
+  </g>
+
+  <!-- 眼睛与天线顶点（实心白，独立于线稿层保持锐利；随主体下移） -->
+  <g transform="translate(0,10)">
+    <circle cx="48" cy="54" r="4.5" fill="#FFFFFF"/>
+    <circle cx="72" cy="54" r="4.5" fill="#FFFFFF"/>
+    <circle cx="60" cy="24" r="4" fill="#FFFFFF"/>
+  </g>
 </svg>
