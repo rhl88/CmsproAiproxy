@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.14.2 | 更新日期：2026-08-19
+> 版本：3.16.0 | 更新日期：2026-11-09
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -76,6 +76,7 @@ AI 模型聚合代理应用提供多协议 AI API 代理接口，同时兼容 Op
 | 允许用户自助申请密钥 | switch | 关闭 | 开启后用户端登录用户可自助申请和管理 API 密钥（开启后下方才显示「允许申请用户组」「用户最大密钥数」两项） |
 | 允许申请用户组 | checkbox | 空 | 勾选后仅所选用户组的用户可申请密钥；不勾选任何组时所有用户均不可申请（密钥列表接口返回 `can_create=false`，用户端隐藏「申请密钥」按钮） |
 | 用户最大密钥数 | number | 5 | 每个用户最多可创建的密钥数量（范围 1-100） |
+| 转发通道 | switch | PHP | PHP=本地 PHP 进程直转（默认）；Go=本地服务 AI 透传扩展承接 SSE 流（不占 php-cgi worker），需安装「本地服务」应用（cmspro.localservice），详见 2.5 节 |
 
 > **说明**：以上配置项存储于系统 `config_items` 表（code 前缀 `app_cmspro_aiproxy_`）。其中「允许用户自助申请密钥」开关同时控制用户端菜单的显隐；「允许申请用户组」以逗号分隔的用户组 ID 存储（`user_key_groups`），申请密钥时校验用户所属组：未配置任何组或用户不在允许列表内均返回错误 50004；密钥列表接口返回 `can_create` 标志（true/false），用户端据此显隐「申请密钥」按钮。
 
@@ -119,6 +120,37 @@ AI 模型聚合代理应用提供多协议 AI API 代理接口，同时兼容 Op
 > **多 Key 说明**：开启多 Key 后，渠道的 `api_key` 字段按换行分隔多个上游 Key，系统按轮询或随机模式调度。单个 Key 因 429/401/402 等失败时自动临时禁用（429 限流优先遵循上游 `Retry-After` 响应头、无头时 60 秒，额度耗尽 24 小时，鉴权失败永久禁用），并切换到下一个可用 Key；已到期的 Key 在查询时自动恢复（lazy 恢复）。
 >
 > **Key 级节流调度**：上游供应商通常按 Key 独立限流（如每 Key 每 2 秒最多 1 次请求）。调度时优先选择"距上次使用已超过「Key复用最小间隔」（默认 2 秒，代理设置中可调）"的 Key；所有 Key 均处于冷却期时，请求会短暂等待最早使用的 Key 冷却完毕（等待上限 = 间隔秒数），避免连续快速切换 Key 触发连环 429 把所有 Key 烧成禁用。N 个 Key × 间隔 S 秒 ≈ 渠道可持续支撑 N/S QPS。
+
+### 2.5 转发通道（Go 透传接入）
+
+长 SSE 流由本地 PHP 进程直转时会独占 php-cgi worker，多个 AI 对话并行时进程池被填满、全站响应变慢。转发通道支持切换到「本地服务」应用（cmspro.localservice）内置的 Go AI 透传扩展（LLM Relay）：SSE 双向转发由 Go goroutine 承接（不占 php-cgi worker），PHP 侧保留全部业务决策（鉴权、渠道/Key 调度、配额、日志落库）——数据面与控制面分离，PHP 通道入口行为完全不变。
+
+**开启条件**：安装并启用「本地服务」应用（cmspro.localservice），启动其本地服务后，在「代理设置 → 转发通道」将开关切到 Go。保存时后端校验本地服务安装状态，未安装返回 400 并引导安装。
+
+**客户端接入**：将客户端（OpenAI 兼容工具）的接口地址手动替换为设置页「Go 通道接入」展示的端点（一键复制）：
+
+```
+http://127.0.0.1:9501/open/llm/aiproxy/v1/chat/completions
+http://127.0.0.1:9501/open/llm/aiproxy/v1/models
+```
+
+访问密钥与 PHP 通道完全相同；`models` 为管理类端点，由 CmsPro 侧本地短路返回分类模型列表（`listModels`），行为与 PHP 通道 `GET /api/v1/models` 一致。
+
+**协议范围**：Go 透传处理器为 OpenAI SSE 格式，因此：
+
+- Go 通道仅承接 OpenAI 兼容入站（chat/completions + models）；Gemini/Anthropic 协议客户端继续走 PHP 通道入口；
+- 决策调度仅选择 OpenAI 兼容（含 Cline，产品标识头经 `auth_extra` 下发）的上游渠道，Gemini/Anthropic 上游渠道自动跳过（其请求继续走 PHP 通道，由适配器完成协议转换）。
+
+**无感切换**：Go 侧响应回传客户端前若遇连接失败、空闲超时、429/401/403/402/5xx，自动重新决策更换渠道与 Key 重试（决策请求携带已试 Key 排除），重试轮数不超过「单请求最大尝试次数」；每次失败尝试同步回调日志接口即时归因（429 渠道冷却 / 401 永久禁 Key / 额度耗尽连击止损 / 连接失败渠道冷却 300 秒），与 PHP 通道降级语义对齐。请求体改写（上游模型名回写、`stream_options.include_usage` 兜底注入、按映射 `max_output_tokens` 截断）经决策响应 `body_override` 下发，与 PHP 通道行为一致。
+
+**内部接口契约**（Go → PHP，仅供本机 Go 服务调用，不占请求级限流）：
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/aiproxy/internal/dispatch` | POST | 决策：鉴权 → 模型映射解析 → 渠道/Key 调度（熔断/限流冷却/配额/闸门/会话粘性）→ 返回上游地址/凭证/body 改写/重试策略 |
+| `/api/aiproxy/internal/log-callback` | POST | 回调：租约原子消费 → 落调用日志（字段与 PHP 通道一致）→ 配额消费 → 熔断/限流冷却/Key 禁用维护 |
+
+> 决策租约以 `aiproxy:dispatch:{dispatch_id}` 缓存（TTL 15 分钟），回调时原子 pull 消费，天然防重放与重复落日志；中断（客户端主动断开）与成功同样按正常收尾落日志/记熔断成功/消费配额（对齐 PHP 通道语义）。实现参考 `Services/DispatchService.php`（继承 ProxyService 复用调度逻辑）与 `Controllers/Proxy/InternalController.php`。
 
 ***
 
@@ -1174,6 +1206,7 @@ $suggestions = $service->suggestMappings($models, $categories);
 
 - 左侧「接口配置」：选择协议类型（OpenAI / Gemini / Anthropic，自动切换请求 URL、请求体和鉴权头）、填写接口地址、API 密钥
 - 「测试连接」：拉取对应协议的模型列表并填充到「模型 ID」
+- 「推理强度」（位于「模型 ID」右侧）：可选「关闭（默认）/低/中/高」，选中后在对话请求中下发 `reasoning_effort`（`low`/`medium`/`high`）——适用于上游支持推理强度的 OpenAI 协议与 Cline 协议渠道，用于请求上游思考摘要便于验证思考过程输出；选「关闭」时不携带该字段，请求行为与此前完全一致
 - 右侧「对话测试」：输入测试内容发起流式对话，实时渲染回复与思考内容
 
 **入口与自动填充**：
@@ -1312,3 +1345,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.14.0 | 2026-08-19 | ① 新增供应商级（IP级）限流协同冷却（实测 sensenova token.sensenova.cn 免费平台：9 个日日新渠道共 272 次 429、单渠道失败率 30-50%，且降级链中不同账号渠道在数秒内连环 429——上游按出口 IP 限流，账号无关）。根因：渠道级冷却（rate_limited_until）只冷却单个渠道，降级链会继续撞同 api_base 的其他渠道，每个渠道独立 60 秒冷却但 9 渠道轮换持续打上游。修复：CircuitBreakerService 新增供应商级方法（recordVendor429/markVendorRateLimited/isVendorRateLimited，Cache 按 api_base host 维度存储）——60 秒窗口内同供应商 ≥2 个不同渠道 429 即判定供应商级限流，该供应商全部渠道统一冷却（同渠道重复 429 渠道去重只计一次；仅 1 个渠道 429 视为账号级限流不误伤多 org 供应商）；ProxyService 降级循环新增供应商级冷却检查（跳过不占尝试预算）；429 冷却时长补齐遵循上游 Retry-After 头；跨供应商退避豁免：429 来源与下一渠道不同供应商时跳过退避等待立即请求，同供应商保持递增退避。② 新增会话亲和（粘性）调度（对全部渠道通用）：同一会话（指纹=客户端身份 API Key ID/IP + 首条非 system 消息，多轮对话历史前缀稳定）始终路由到同一渠道，对上游等效"单用户单会话低频请求"从源头避免触发 IP 级限流（宝塔面板等单会话低频客户端可顺利使用的原因）；新会话自动分配当前活跃会话最少的渠道分散流量；粘住渠道失败降级成功后无感切换到实际成功渠道。绑定与计数存 Cache 运行态（TTL 默认 60 分钟滑动续期，设置页「会话粘性调度」开关与「会话粘性时长」可配置）。测试：新增 VendorRateLimitTest 8 用例与 SessionAffinityTest 9 用例（指纹多轮稳定、最少会话分配、粘住提位、绑定失效重分配、rebind 迁移/幂等、集成粘住与分散、关闭开关回归优先级），全量 178 测试/700 断言通过 |
 | 3.14.1 | 2026-08-19 | 修复客户端频繁报 `Stream error: SSE stream error: Transport error: error decoding response body (4028)`（对比宝塔面板内置 AI 代码定位的三层防护缺失）：① 流内 error 抛异常——三个 Adapter（OpenAI/Gemini/Anthropic）识别流中携带的 error 载荷（模型下线、内容审核、余额不足等 200 状态错误流）改为抛异常走降级链换渠道，错误为流首事件时在 rewind() 阶段拦截（此前静默跳过导致空流透传，魔搭社区空流率 88% 的主因）；Anthropic 协议 error 事件检测前置到 messageStart 输出之前；② 空流检测（对齐宝塔"API 无任何返回抛异常"）——流结束无任何有效内容（text/thinking/tool_call 均无）时 Adapter 层与 ProxyService 层双重抛异常触发降级，工具调用流（tool_calls/functionCall/tool_use）是有效输出不误伤，此前空流被记录为成功日志（status=1）；③ 续接收尾重构——finish_reason=length 自动续接时跳过 message_end 输出（不发 finish chunk 和 [DONE]），续接流结束后统一收尾，客户端收到单条连续流（此前续接在 [DONE] 后追加数据形成矛盾流）；同版本修复续接内容累积 data key bug（deltaText 事件 key 为 content 而非 text，恒空导致续接永不触发）；④ 错误 chunk 补全 OpenAI 格式——StreamFormatter 错误输出补全 id/object/created/model/choices 结构（缺失 choices 是严格解析客户端 4028 解码错误主因），无前置 messageStart 时 id/model 空串兜底。测试：新增 StreamErrorHandlingTest 14 用例（流内 error 首事件/中途/消息缺失、Anthropic 协议、完全空流/非 SSE 格式/有 start 无 delta、正常流与工具调用流回归、流内 error/空流触发渠道降级、续接参数、错误 chunk 结构与兜底），应用全量 192 测试/751 断言通过 |
 | 3.14.2 | 2026-08-19 | 渠道失败策略与后台体验优化（日志实测诊断：新版本后 18 个失败请求 17 个降级成功用户已拿到回复，但存在三类浪费/误显问题）。核心三项：① connect_error 连接失败标记渠道 300 秒冷却（复用限流冷却字段）——连接拒绝/超时短期无法自愈，不冷却导致每个新请求都重复撞同一渠道浪费尝试预算与连接等待时间（实测 AMD 渠道 6 连 Connection refused 每次都被重新选中）；② 5xx 服务端错误跳过 Key 切换直接降级渠道——故障在上游服务本身与 Key 无关，切 Key 重试必然同样失败、快速烧光尝试预算（实测基元律动 503 连切 4 个 Key 耗尽预算导致唯一彻底失败）；③ 调用日志失败记录附加最终结局 final_outcome（同一 request_id 存在 status∈{1,2} 记录即 recovered 中间失败已降级恢复，否则 final_fail 最终失败），批量查询避免 N+1，日志页状态列与详情弹窗展示「已降级恢复/最终失败」徽章，区分中间失败与最终失败。同批后台优化：④ 额度列表多 Key 渠道的上限/已用/剩余/百分比四列渲染为「N 个 Key」徽章，点击弹层展示各 Key 独立用量明细（列表接口返回 keys_usage，统计口径与 Key 使用明细一致：仅成功调用、自上次重置起），Key 使用明细占比基准由 quota_used 修正为 quota_limit 并补充 used/remaining/quota_limit 字段；⑤ 渠道管理体验——列表新增渠道名称搜索，复制渠道时可选是否一并复制额度配置（已使用量归零仅复制配置），上下文探测失败时恢复行内原内容并以摘要气泡提示，测试对话弹窗开启最大化按钮；⑥ 统计大屏由卡片布局重构为表格布局（信息密度提升，行展开查看渠道明细），新增模型分组过滤下拉（dashboard 接口支持 group_id 参数）；⑦ 接口测试页默认填充系统配置中的 API 密钥。测试：新增 ChannelFailurePolicyTest 3 用例（连接失败冷却与后续跳过、5xx 不切 Key 直接降级、失败日志最终结局），QuotaKeyUsageTest/QuotaEnforcementTest/SessionAffinityTest 适配调整，全量 196 测试/769 断言通过 |
+| 3.15.0 | 2026-10-19 | 接口测试页新增「推理强度」下拉（关闭（默认）/低/中/高），选中后随对话请求下发 `reasoning_effort`（`low`/`medium`/`high`，OpenAI 与 Cline 协议生效，Gemini/Anthropic 不适用），用于请求上游思考摘要、验证思考过程输出；选「关闭」时不携带该字段，请求行为不变。后端 `SettingsController::testChat` 校验参数并仅在非空时下发；测试增至 232 用例、907 断言 |

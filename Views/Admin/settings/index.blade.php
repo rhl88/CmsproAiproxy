@@ -143,6 +143,41 @@
                     </div>
 
                     <div class="settings-section" style="margin-top:25px;">
+                        <div class="section-title" style="font-size:15px;">转发通道</div>
+
+                        <div class="settings-item">
+                            <label class="item-label">转发通道</label>
+                            <input type="checkbox" name="forward_channel" lay-skin="switch" lay-text="Go|PHP" lay-filter="forward_channel">
+                            <div class="item-tips">PHP=本地 PHP 进程直转（默认）；Go=本地服务 AI 透传扩展承接 SSE 流（不占 php-cgi worker，访问密钥与 PHP 通道相同），需安装「本地服务」应用（cmspro.localservice），并在下方「Go 通道接入」复制新地址给客户端手动替换。切换仅改转发路径，渠道调度、配额与调用日志逻辑一致；Gemini/Anthropic 协议上游渠道不参与 Go 通道调度（其请求继续走 PHP 通道入口）</div>
+                            <div class="item-tips" id="goChannelLocalserviceTips" style="color:#ff5722;display:none;">本地服务应用（cmspro.localservice）未安装或未启用，无法开启 Go 通道；请先在「应用」中安装并启用后再操作</div>
+                        </div>
+                    </div>
+
+                    <div class="settings-section" style="margin-top:25px;" id="goChannelSection">
+                        <div class="section-title" style="font-size:15px;">Go 通道接入（本地服务 AI 透传扩展）</div>
+
+                        <div class="settings-item">
+                            <label class="item-label">服务运行状态</label>
+                            <span id="goServiceStatus" style="font-weight:600;">--</span>
+                            &nbsp;&nbsp;<span style="color:#999;font-size:12px;">SSE 流由 Go 服务承接（goroutine 不占 php-cgi worker），访问密钥与 PHP 通道相同</span>
+                        </div>
+
+                        <div class="settings-item">
+                            <label class="item-label">Go 接入地址</label>
+                            <div style="display:inline-block;vertical-align:middle;">
+                                <div style="display:flex;align-items:center;">
+                                    <input type="text" id="go-relay-url" class="layui-input" readonly value="" style="width:480px;background:#f2f2f2;">
+                                    <button type="button" id="copyGoUrlBtn" class="layui-btn layui-btn-normal layui-btn-sm" style="margin-left:8px;white-space:nowrap;flex-shrink:0;">
+                                        <i class="fa fa-clipboard"></i> 一键复制
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="item-tips">将客户端（OpenAI 兼容工具）的接口地址手动替换为该端点即可走 Go 通道；Models 端点：将地址尾部 chat/completions 替换为 models</div>
+                            <div class="item-tips">Go 通道支持无感切换：响应回传客户端前若遇连接失败、空闲超时、429/401/403/5xx，自动更换渠道与 Key 重试，重试轮数不超过「单请求最大尝试次数」，已失败 Key 不再重复调度</div>
+                        </div>
+                    </div>
+
+                    <div class="settings-section" style="margin-top:25px;">
                         <div class="section-title" style="font-size:15px;">用户端密钥管理</div>
 
                         <div class="settings-item">
@@ -350,6 +385,20 @@ layui.use(['form', 'jquery', 'layer'], function() {
                     if (d.user_key_max_count !== undefined) {
                         $('input[name="user_key_max_count"]').val(d.user_key_max_count);
                     }
+                    // 转发通道：开关状态 + 本地服务依赖状态 + Go 接入地址
+                    if (d.forward_channel !== undefined) {
+                        $('input[name="forward_channel"]').prop('checked', d.forward_channel === 'go');
+                    }
+                    if (d.localservice_installed !== undefined) {
+                        window.aiproxyLocalserviceInstalled = d.localservice_installed == '1' || d.localservice_installed === true;
+                        $('#goChannelLocalserviceTips').toggle(!window.aiproxyLocalserviceInstalled);
+                    }
+                    if (d.localservice_running !== undefined) {
+                        var running = d.localservice_running == '1' || d.localservice_running === true;
+                        $('#goServiceStatus').text(running ? '在线' : '离线（请到「本地服务」应用内启动服务）');
+                        $('#goServiceStatus').css('color', running ? '#16b777' : '#ff5722');
+                    }
+                    $('#go-relay-url').val(d.go_relay_url || '');
                     if (Array.isArray(d.user_group_options)) {
                         var allowedIds = (d.user_key_groups || '').split(',').filter(function(v) { return v !== ''; });
                         var html = '';
@@ -372,6 +421,28 @@ layui.use(['form', 'jquery', 'layer'], function() {
         $('.user-key-extra').toggle(data.elem.checked);
     });
 
+    // 转发通道开关：本地服务未安装时拦截开启并提示
+    form.on('switch(forward_channel)', function(data) {
+        if (data.elem.checked && !window.aiproxyLocalserviceInstalled) {
+            $(data.elem).prop('checked', false);
+            form.render('checkbox');
+            layer.msg('本地服务应用（cmspro.localservice）未安装或未启用，无法开启 Go 通道', { icon: 2, time: 2500 });
+        }
+    });
+
+    // 一键复制 Go 接入地址
+    $('#copyGoUrlBtn').on('click', function() {
+        var url = $('#go-relay-url').val();
+        if (!url) return;
+        var textarea = document.createElement('textarea');
+        textarea.value = url;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        layer.msg('已复制到剪贴板', { icon: 1, time: 1500 });
+    });
+
     // 保存设置
     form.on('submit(saveSettings)', function(data) {
         var field = data.field;
@@ -390,6 +461,8 @@ layui.use(['form', 'jquery', 'layer'], function() {
         else field.user_key_enabled = '1';
         if (!field.user_key_max_count) field.user_key_max_count = '5';
         if (!field.api_key) delete field.api_key;
+        // 转发通道：switch 勾选为 Go 通道，未勾选为 PHP 直转（后端归一化为 go/php）
+        field.forward_channel = $('input[name="forward_channel"]').prop('checked') ? 'go' : 'php';
         // 允许申请用户组：手动收集勾选的组ID数组（Layui 对同名checkbox收集不可靠）
         delete field['user_key_groups[]'];
         field.user_key_groups = $('input[name="user_key_groups[]"]:checked').map(function() {

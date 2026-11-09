@@ -3,9 +3,18 @@
 use App\Apps\CmsproAiproxy\Controllers\Proxy\AiproxyController;
 use App\Apps\CmsproAiproxy\Controllers\Proxy\AnthropicProxyController;
 use App\Apps\CmsproAiproxy\Controllers\Proxy\GeminiProxyController;
+use App\Apps\CmsproAiproxy\Controllers\Proxy\InternalController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
+
+// Go 透传内部接口（仅供本机 CmsproLocalservice 的 Go AI 透传处理器回调）：
+// 决策/日志回调与客户端实际请求 1:1 配套，鉴权由决策接口按客户端原样
+// Authorization 头完成，不占请求级限流（见 RequestRateLimit 路径豁免）
+Route::prefix('api/aiproxy/internal')->controller(InternalController::class)->group(function () {
+    Route::post('dispatch', 'dispatch');
+    Route::post('log-callback', 'logCallback');
+});
 
 // OpenAI Compatible 入口
 Route::prefix('api/v1')->group(function () {

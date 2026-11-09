@@ -3,6 +3,7 @@
 namespace App\Apps\CmsproAiproxy\Controllers\Admin;
 
 use App\Apps\CmsproAiproxy\Adapters\ClineAdapter;
+use App\Enums\Status;
 use App\Http\Responses\ApiResponse;
 use App\Models\ConfigGroup;
 use App\Models\ConfigItem;
@@ -19,7 +20,8 @@ class SettingsController extends Controller
         $keys = ['api_key', 'global_timeout', 'max_fallback_channels', 'log_retention_days', 'enable_stats', 'verify_ssl',
                  'user_key_enabled', 'user_key_max_count', 'key_min_interval', 'user_key_groups',
                  'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit',
-                 'debug_logs', 'auto_priority_enabled', 'sticky_session_enabled', 'sticky_session_ttl'];
+                 'debug_logs', 'auto_priority_enabled', 'sticky_session_enabled', 'sticky_session_ttl',
+                 'forward_channel'];
 
         foreach ($keys as $key) {
             $item = ConfigItem::where('code', 'app_cmspro_aiproxy_' . $key)->first();
@@ -46,6 +48,18 @@ class SettingsController extends Controller
             ->where('terminal_type', 'user')
             ->update(['visible' => $userKeyEnabled ? 1 : 0, 'status' => $userKeyEnabled ? 1 : 0]);
 
+        // 本地服务应用（cmspro.localservice）状态：控制「转发通道」开关可用性与 Go 接入地址展示
+        $localserviceInstalled = $this->isLocalserviceAvailable();
+        $settings['localservice_installed'] = $localserviceInstalled;
+        $settings['localservice_running'] = false;
+        $settings['go_relay_url'] = '';
+        if ($localserviceInstalled) {
+            $manager = app(\App\Apps\CmsproLocalservice\Services\ServiceManager::class);
+            $settings['localservice_running'] = $manager->isRunning();
+            // Aiproxy 对外入口固定 /api/v1/*，Go 端点按透传通用路由拼装
+            $settings['go_relay_url'] = $manager->relayBaseUrl() . '/open/llm/aiproxy/v1/chat/completions';
+        }
+
         return ApiResponse::success($settings);
     }
 
@@ -53,16 +67,32 @@ class SettingsController extends Controller
     {
         $data = $request->all();
 
+        // 转发通道由 switch 开关提交（'1'/'go'），归一化为通道值 go/php；
+        // 开启 Go 通道前校验本地服务应用可用，避免切换后透传端点不存在
+        if (array_key_exists('forward_channel', $data)) {
+            if (in_array((string) $data['forward_channel'], ['1', 'go', 'true', 'on'], true)) {
+                if (!$this->isLocalserviceAvailable()) {
+                    return ApiResponse::error(400, '本地服务应用（cmspro.localservice）未安装或未启用，无法开启 Go 通道；请先在「应用」中安装并启用后再操作');
+                }
+                $data['forward_channel'] = 'go';
+            } else {
+                $data['forward_channel'] = 'php';
+            }
+        }
+
+        // 挂到应用自身配置分组（框架按 manifest 注册，app_id 非空），
+        // 避免创建 app_id 为空的分组泄露到系统设置/系统配置页面
         $group = ConfigGroup::firstOrCreate(
-            ['code' => 'cmspro_aiproxy'],
-            ['name' => 'AI聚合代理配置', 'sort' => 99]
+            ['code' => 'app_cmspro_aiproxy_proxy_settings'],
+            ['name' => '代理设置', 'app_id' => 'cmspro.aiproxy', 'sort' => 0, 'status' => Status::ENABLED]
         );
 
         foreach ($data as $key => $value) {
             if (in_array($key, ['api_key', 'global_timeout', 'max_fallback_channels', 'log_retention_days', 'enable_stats', 'verify_ssl',
                                  'user_key_enabled', 'user_key_max_count', 'key_min_interval', 'user_key_groups',
                                  'max_total_attempts', 'quota_disable_minutes', 'channel_min_interval', 'request_rate_limit',
-                                 'auto_priority_enabled', 'sticky_session_enabled', 'sticky_session_ttl'])) {
+                                 'auto_priority_enabled', 'sticky_session_enabled', 'sticky_session_ttl',
+                                 'forward_channel'])) {
                 // 允许申请用户组：数组转为逗号分隔的组ID字符串存储
                 if ($key === 'user_key_groups' && is_array($value)) {
                     $value = implode(',', array_filter($value, 'is_numeric'));
@@ -97,6 +127,27 @@ class SettingsController extends Controller
     }
 
     /**
+     * 检查本地服务应用（cmspro.localservice）是否可用（Go 通道依赖）
+     *
+     * 先查类可加载，再查应用安装状态。
+     */
+    protected function isLocalserviceAvailable(): bool
+    {
+        if (!class_exists(\App\Apps\CmsproLocalservice\Services\ServiceManager::class)) {
+            return false;
+        }
+
+        try {
+            return \App\Models\AppModel::where('app_id', 'cmspro.localservice')
+                ->installed()
+                ->exists();
+        } catch (\Throwable $e) {
+            // 应用安装表不可用时按未安装处理，避免阻断设置页
+            return false;
+        }
+    }
+
+    /**
      * 接口测试：由后端 PHP 代理请求上游接口并转发 SSE 流式响应
      * 避免浏览器直接请求上游时因 CORS / Mixed Content 被拦截
      */
@@ -108,15 +159,10 @@ class SettingsController extends Controller
             'api_key' => 'nullable|string',
             'model' => 'required|string',
             'messages' => 'required|array',
+            'reasoning_effort' => 'nullable|in:low,medium,high',
         ]);
 
-        [$url, $headers, $body] = $this->buildTestRequest(
-            $data['protocol'],
-            rtrim($data['base_url'], '/'),
-            $data['api_key'] ?? '',
-            $data['model'],
-            $data['messages']
-        );
+        [$url, $headers, $body] = $this->buildTestRequest($data);
 
         return response()->stream(
             function () use ($url, $headers, $body) {
@@ -185,8 +231,19 @@ class SettingsController extends Controller
     /**
      * 根据协议构造上游测试请求的 URL、headers、body
      */
-    protected function buildTestRequest(string $protocol, string $baseUrl, string $apiKey, string $model, array $messages): array
+    /**
+     * 按协议构造上游测试请求（地址、请求头、请求体）
+     *
+     * @param array $data 测试参数：protocol/base_url/api_key/model/messages/reasoning_effort
+     */
+    protected function buildTestRequest(array $data): array
     {
+        $protocol = $data['protocol'];
+        $baseUrl = rtrim($data['base_url'], '/');
+        $apiKey = $data['api_key'] ?? '';
+        $model = $data['model'];
+        $messages = $data['messages'];
+
         switch ($protocol) {
             case 'gemini':
                 $url = $baseUrl . '/' . $model . ':streamGenerateContent?alt=sse';
@@ -228,6 +285,10 @@ class SettingsController extends Controller
                     'messages' => $messages,
                     'stream' => true,
                 ];
+                // 推理强度：非空时下发，由上游以 reasoning_content 返回思考过程
+                if (!empty($data['reasoning_effort'])) {
+                    $body['reasoning_effort'] = $data['reasoning_effort'];
+                }
                 $headers = [
                     'Content-Type' => 'application/json',
                     'Authorization' => 'Bearer ' . $apiKey,

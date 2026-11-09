@@ -1,7 +1,7 @@
 # CmsPro-AI聚合代理-扩展指南
 
-> 版本：1.0.0 | 更新日期：2026-08-13
-> 应用版本：3.0.4 | 应用 ID：cmspro.aiproxy
+> 版本：1.1.0 | 更新日期：2026-11-09
+> 应用版本：3.16.0 | 应用 ID：cmspro.aiproxy
 
 ---
 
@@ -61,6 +61,28 @@ curl -X POST http://your-site.com/api/v1/chat/completions \
 | POST | `/api/anthropic/v1/messages` | 消息对话 |
 
 认证：`x-api-key: {api_key}` + `anthropic-version: 2023-06-01`。
+
+### 3.4 Go 透传通道（本地服务 AI 透传扩展）
+
+安装并启用「本地服务」应用（cmspro.localservice）后，可在「代理设置 → 转发通道」切换到 Go 通道：客户端接口地址手动替换为 Go 端点（设置页一键复制），SSE 双向转发由 Go goroutine 承接（不占 php-cgi worker），PHP 侧保留全部业务决策：
+
+```
+http://127.0.0.1:9501/open/llm/aiproxy/v1/chat/completions
+http://127.0.0.1:9501/open/llm/aiproxy/v1/models
+```
+
+- 访问密钥与 PHP 通道完全相同；`models` 为管理类端点，CmsPro 侧本地短路返回分类模型列表；
+- 协议范围：仅承接 OpenAI 兼容入站；决策调度仅选择 OpenAI 兼容（含 Cline）上游渠道，Gemini/Anthropic 上游渠道自动跳过；
+- Go 侧失败（连接失败/空闲超时/429/401/403/402/5xx）自动重新决策换渠道/Key 重试，重试轮数不超过「单请求最大尝试次数」。
+
+**PHP 侧内部接口**（Go → PHP，仅供本机 Go 服务回调，不占请求级限流）：
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/aiproxy/internal/dispatch` | POST | 决策接口：鉴权、模型映射解析、渠道/Key 调度，返回上游地址/凭证/body 改写/重试策略 |
+| `/api/aiproxy/internal/log-callback` | POST | 日志回调：租约原子消费、落调用日志、配额消费、熔断/限流冷却/Key 禁用维护 |
+
+实现位置：`Services/DispatchService.php`（继承 `ProxyService` 复用调度逻辑）、`Controllers/Proxy/InternalController.php`、`Routes/proxy.php`。透传契约详见「本地服务」应用的《CmsPro-本地服务-AI透传扩展指南》。
 
 ---
 
@@ -181,4 +203,6 @@ config('apps.cmspro.aiproxy');
 
 | 版本 | 日期 | 变更内容 |
 |------|------|----------|
+| 3.16.0 | 2026-11-09 | 新增 Go 透传通道扩展入口：`/api/aiproxy/internal/dispatch`（决策）与 `/api/aiproxy/internal/log-callback`（日志回调）内部接口对接本地服务 AI 透传扩展，`DispatchService` 继承 ProxyService 复用渠道调度；详见 3.4 节 |
 | 3.0.4 | 2026-08-13 | 当前版本（AI聚合代理） |
+| 3.15.0 | 2026-10-19 | 接口测试页新增「推理强度」下拉（关闭（默认）/低/中/高）：选中后经 `SettingsController::testChat` 校验并随对话请求下发 `reasoning_effort`（OpenAI/Cline 协议分支生效，Gemini/Anthropic 不适用），用于请求上游思考摘要、验证思考过程输出；选「关闭」时不携带该字段 |

@@ -32,6 +32,12 @@ class RequestRateLimit
 
     public function handle(Request $request, Closure $next): mixed
     {
+        // Go 透传内部接口（决策/日志回调）豁免：与客户端实际请求 1:1 配套
+        // 且携带客户端原样 Authorization 头，重复计数会折半有效限额
+        if (str_starts_with($request->path(), 'api/aiproxy/internal/')) {
+            return $next($request);
+        }
+
         $limit = $this->resolveLimit();
 
         // 0 表示不限制

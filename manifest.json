@@ -2,7 +2,7 @@
     "id": "cmspro.aiproxy",
     "name": "AI聚合代理",
     "description": "AI模型聚合代理，对接多供应商，支持分类路由、优先级降级、调用统计",
-    "version": "3.14.3",
+    "version": "3.16.0",
     "icon": "fa fa-robot",
     "author": "CmsPro",
     "require": {
@@ -193,6 +193,23 @@
                     "type": "number",
                     "value": "200",
                     "tips": "代理接口请求级限流：按客户端密钥（无密钥时按IP）限制每分钟请求数，超限返回429，0表示不限制"
+                },
+                {
+                    "name": "forward_channel",
+                    "title": "转发通道",
+                    "type": "select",
+                    "value": "php",
+                    "tips": "PHP=本地 PHP 进程直转（默认）；Go=本地服务 AI 透传扩展承接 SSE 流（不占 php-cgi worker，鉴权与 PHP 通道相同），需安装「本地服务」应用（cmspro.localservice）",
+                    "options": [
+                        {
+                            "value": "php",
+                            "label": "PHP 直转（默认）"
+                        },
+                        {
+                            "value": "go",
+                            "label": "Go 透传（需本地服务应用）"
+                        }
+                    ]
                 },
                 {
                     "name": "enable_stats",

@@ -10,5 +10,6 @@ return [
         'auto_priority_enabled' => false,
         'sticky_session_enabled' => true,
         'sticky_session_ttl' => 60,
+        'forward_channel' => 'php',
     ],
 ];
