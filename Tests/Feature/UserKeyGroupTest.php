@@ -81,12 +81,13 @@ class UserKeyGroupTest extends AiproxyTestCase
             });
         }
 
-        // 设置接口 ConfigGroup::firstOrCreate 依赖
+        // 设置接口 ConfigGroup::firstOrCreate 依赖（含 app_id 列，对齐生产结构）
         if (!Schema::hasTable('config_groups')) {
             Schema::create('config_groups', function ($table) {
                 $table->bigIncrements('id');
                 $table->string('name', 100);
                 $table->string('code', 100)->unique();
+                $table->string('app_id', 50)->nullable();
                 $table->unsignedInteger('sort')->default(0);
                 $table->unsignedTinyInteger('status')->default(1);
                 $table->timestamp('create_time')->nullable();

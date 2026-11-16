@@ -109,6 +109,16 @@
                                 <input type="text" name="test_model" class="layui-input" placeholder="text-v1" value="text-v1">
                                 <div class="test-tips">模型 ID 或分类别名</div>
                             </div>
+                            <div class="test-field">
+                                <label>推理强度</label>
+                                <select name="test_reasoning_effort">
+                                    <option value="">关闭（默认）</option>
+                                    <option value="low">低</option>
+                                    <option value="medium">中</option>
+                                    <option value="high">高</option>
+                                </select>
+                                <div class="test-tips">仅 OpenAI/Cline 协议生效：开启后请求思考摘要，思考过程随回复显示</div>
+                            </div>
                         </form>
                     </div>
                 </div>
@@ -340,6 +350,8 @@ layui.use(['form', 'jquery', 'layer'], function() {
                 api_key: apiKey,
                 model: model,
                 messages: chatMessages,
+                // 推理强度：选「关闭」时不下发，保持上游默认行为
+                reasoning_effort: $('select[name="test_reasoning_effort"]').val() || undefined,
             })
         }).then(function(response) {
             layer.close(loading);

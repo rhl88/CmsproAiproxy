@@ -198,19 +198,45 @@ class ClineAdapterTest extends AiproxyTestCase
 
         $method = new \ReflectionMethod($controller, 'buildTestRequest');
         $method->setAccessible(true);
-        [$url, $headers, $body] = $method->invoke(
-            $controller,
-            'cline',
-            'https://api.cline.bot/api/v1',
-            'sk-test',
-            'deepseek/deepseek-v4-flash',
-            [['role' => 'user', 'content' => 'hi']]
-        );
+        [$url, $headers, $body] = $method->invoke($controller, [
+            'protocol' => 'cline',
+            'base_url' => 'https://api.cline.bot/api/v1',
+            'api_key'  => 'sk-test',
+            'model'    => 'deepseek/deepseek-v4-flash',
+            'messages' => [['role' => 'user', 'content' => 'hi']],
+        ]);
 
         $this->assertSame('https://api.cline.bot/api/v1/chat/completions', $url);
         $this->assertSame('cline-sdk', $headers['X-CLIENT-TYPE'] ?? null, '测试页 cline 对话必须带产品标识头');
         $this->assertSame('Bearer sk-test', $headers['Authorization'] ?? null);
         $this->assertSame('deepseek/deepseek-v4-flash', $body['model']);
+    }
+
+    /** 接口测试页：openai 协议选推理强度时随请求体下发，关闭（默认）时不下发 */
+    public function test测试页openai协议下发推理强度(): void
+    {
+        $controller = new \App\Apps\CmsproAiproxy\Controllers\Admin\SettingsController();
+
+        $method = new \ReflectionMethod($controller, 'buildTestRequest');
+        $method->setAccessible(true);
+        [, , $body] = $method->invoke($controller, [
+            'protocol'         => 'openai',
+            'base_url'         => 'https://api.example.com/v1',
+            'api_key'          => 'sk-test',
+            'model'            => 'gpt-5.6-terra',
+            'messages'         => [['role' => 'user', 'content' => 'hi']],
+            'reasoning_effort' => 'high',
+        ]);
+        $this->assertSame('high', $body['reasoning_effort'], '选定的推理强度应随请求体下发');
+
+        [, , $body] = $method->invoke($controller, [
+            'protocol' => 'openai',
+            'base_url' => 'https://api.example.com/v1',
+            'api_key'  => 'sk-test',
+            'model'    => 'gpt-5.6-terra',
+            'messages' => [['role' => 'user', 'content' => 'hi']],
+        ]);
+        $this->assertArrayNotHasKey('reasoning_effort', $body, '关闭（默认）时不下发推理强度');
     }
 
     /** 接口测试页：cline 协议模型列表走 recommended-models 端点并带标识头 */
