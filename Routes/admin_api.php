@@ -102,6 +102,7 @@ Route::prefix('api')->group(function () {
         Route::put('/', 'update');
         Route::post('test-chat', 'testChat');
         Route::post('test-connection', 'testConnection');
+        Route::post('probe-context', 'probeContext');
     });
 
     Route::prefix('debug')->controller(DebugController::class)->group(function () {

@@ -64,6 +64,18 @@
     .error-text { color: #ff4d4f; }
     .btn-open-new-window { position: absolute; top: 15px; right: 15px; z-index: 10; display: inline-flex; align-items: center; gap: 4px; padding: 5px 12px; font-size: 13px; color: #1e9fff; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; text-decoration: none; transition: all 0.2s; }
     .btn-open-new-window:hover { color: #fff; background: #1e9fff; border-color: #1e9fff; }
+    .probe-panel { padding: 15px; }
+    .probe-summary { font-size: 13px; color: #1e9fff; margin-bottom: 10px; }
+    .probe-log { height: 280px; overflow: auto; padding: 10px; background: #1e1e1e; color: #d4d4d4; border-radius: 4px; font-family: Consolas, Monaco, monospace; font-size: 12px; line-height: 1.8; }
+    .probe-log .probe-ok { color: #6bd66b; }
+    .probe-log .probe-overflow, .probe-log .probe-error { color: #ff7875; }
+    .probe-log .probe-truncated { color: #ffc53d; }
+    .probe-result-card { margin-top: 12px; padding: 12px; background: #f6ffed; border: 1px solid #b7eb8f; border-radius: 4px; }
+    .probe-result-title { font-weight: 600; color: #333; margin-bottom: 8px; }
+    .probe-kv { display: flex; justify-content: space-between; font-size: 13px; color: #666; padding: 2px 0; }
+    .probe-kv b { color: #1f2d3d; }
+    .probe-result-formula { margin-top: 8px; font-size: 12px; color: #888; }
+    .probe-result-tips { margin-top: 6px; font-size: 12px; color: #999; line-height: 1.6; }
 </style>
 <body>
 <div class="pear-container" style="padding: 15px; position: relative;">
@@ -108,6 +120,12 @@
                                 <label>模型 ID</label>
                                 <input type="text" name="test_model" class="layui-input" placeholder="text-v1" value="text-v1">
                                 <div class="test-tips">模型 ID 或分类别名</div>
+                            </div>
+                            <div class="test-field">
+                                <button type="button" class="layui-btn layui-btn-sm layui-btn-warm" id="probe-context-btn">
+                                    <i class="layui-icon layui-icon-chart"></i> 探测上下文上限
+                                </button>
+                                <div class="test-tips">通过二分法实测模型真实可用上下文（会消耗较多 token）</div>
                             </div>
                             <div class="test-field">
                                 <label>推理强度</label>
@@ -272,6 +290,185 @@ layui.use(['form', 'jquery', 'layer'], function() {
             }
         });
     });
+
+    // 探测模型真实可用上下文上限（二分 + 关键编码校验，SSE 实时进度）
+    $('#probe-context-btn').on('click', function() {
+        var baseUrl = $('input[name="test_base_url"]').val().replace(/\/+$/, '');
+        var apiKey = $('input[name="test_api_key"]').val();
+        var model = $('input[name="test_model"]').val();
+        var protocol = $('select[name="test_protocol"]').val();
+
+        if (!baseUrl || !model) {
+            layer.msg('请先填写接口地址和模型 ID', { icon: 2, time: 1500 });
+            return;
+        }
+
+        layer.confirm(
+            '探测会向上游发送 5~10 次长文本请求，消耗较多 token；结果仅用于评估真实可用上下文，不会修改任何配置。是否继续？',
+            { icon: 3, title: '探测上下文上限', btn: ['开始探测', '取消'] },
+            function(confirmIdx) {
+                layer.close(confirmIdx);
+                openProbePanel({ protocol: protocol, baseUrl: baseUrl, apiKey: apiKey, model: model });
+            }
+        );
+    });
+
+    var PROBE_RESULT_TEXT = { ok: '完整可见', overflow: '硬超限（报错）', truncated: '静默截断（丢失编码）', error: '请求失败' };
+
+    function formatTokens(value) {
+        return value === null || value === undefined || value === '' ? '-' : Number(value).toLocaleString('en-US');
+    }
+
+    // 打开探测进度弹层
+    function openProbePanel(params) {
+        var html = '<div class="probe-panel">'
+            + '<div class="probe-summary" id="probe-summary">正在读取模型元信息…</div>'
+            + '<div class="probe-log" id="probe-log"></div>'
+            + '<div id="probe-result"></div>'
+            + '</div>';
+
+        layer.open({
+            type: 1,
+            title: '探测上下文上限 · ' + escapeHtml(params.model),
+            area: ['760px', '560px'],
+            shade: 0.3,
+            content: html,
+            success: function() {
+                runProbe(params);
+            }
+        });
+    }
+
+    // 执行探测并消费 SSE 事件
+    function runProbe(params) {
+        var summaryEl = $('#probe-summary');
+        var logEl = $('#probe-log');
+        var resultEl = $('#probe-result');
+
+        function appendLog(text, cls) {
+            logEl.append($('<div></div>').addClass(cls || '').text(text));
+            logEl.scrollTop(logEl[0].scrollHeight);
+        }
+
+        function kv(label, value) {
+            return '<div class="probe-kv"><span>' + label + '</span><b>' + value + '</b></div>';
+        }
+
+        function renderProbeResult(data) {
+            var rows = kv('实测安全输入上限', formatTokens(data.safe_max_input) + ' token')
+                + kv('建议网关 guard_limit', formatTokens(data.guard_limit) + ' token')
+                + kv('二分上界（首个不可用点）', formatTokens(data.upper_bound) + ' token');
+            if (data.nominal_context) {
+                rows += kv('上游标称上下文', formatTokens(data.nominal_context) + ' token');
+            }
+            if (data.nominal_max_output) {
+                rows += kv('上游标称最大输出', formatTokens(data.nominal_max_output) + ' token');
+            }
+            rows += kv('探测次数 / 耗时', data.attempts + ' 次 / ' + Math.round((data.duration_ms || 0) / 1000) + 's');
+
+            resultEl.html('<div class="probe-result-card">'
+                + '<div class="probe-result-title">探测结果</div>' + rows
+                + '<div class="probe-result-formula">guard_limit = 安全输入上限 - 预留输出 ' + formatTokens(data.reserve_output)
+                + ' - 安全余量 ' + formatTokens(data.safety_gap) + '（总窗口 = 输入 messages + 输出 max_tokens）</div>'
+                + '<div class="probe-result-tips">安全输入上限为实测值：更大规模已出现硬超限或被静默截断。建议把渠道上下文限制配置为 guard_limit，避免请求被上游拒绝或对话悄悄丢失历史。</div>'
+                + '</div>');
+        }
+
+        function handleProbeEvent(evt) {
+            switch (evt.type) {
+                case 'stage':
+                    summaryEl.text(evt.message || '');
+                    appendLog('· ' + (evt.message || ''));
+                    break;
+                case 'nominal':
+                    if (evt.context) {
+                        appendLog('· 上游元信息：标称上下文 ' + formatTokens(evt.context) + ' token，最大输出 '
+                            + formatTokens(evt.max_output) + ' token（仅作初值，仍需实测）');
+                    } else {
+                        appendLog('· 上游未返回上下文元信息，按默认 128K 作为探测上界');
+                    }
+                    break;
+                case 'probe_start':
+                    summaryEl.text('正在探测 ' + formatTokens(evt.target) + ' token…');
+                    appendLog('第 ' + evt.attempt + ' 次：目标 ' + formatTokens(evt.target)
+                        + ' token（本地估算 ' + formatTokens(evt.estimated) + '）');
+                    break;
+                case 'probe_result':
+                    var detail = '    → ' + (PROBE_RESULT_TEXT[evt.result] || evt.result);
+                    if (evt.prompt_tokens) {
+                        detail += '，上游计费输入 ' + formatTokens(evt.prompt_tokens) + ' token';
+                    }
+                    detail += '，耗时 ' + Math.round((evt.duration_ms || 0) / 1000) + 's';
+                    appendLog(detail, 'probe-' + evt.result);
+                    break;
+                case 'done':
+                    summaryEl.text('探测完成');
+                    appendLog('· 探测完成：安全输入上限 ' + formatTokens(evt.safe_max_input) + ' token');
+                    renderProbeResult(evt);
+                    break;
+                case 'error':
+                    summaryEl.html('<span class="error-text">探测中止</span>');
+                    appendLog('错误：' + (evt.message || '未知错误'), 'probe-error');
+                    break;
+            }
+        }
+
+        fetch('/admin/cmspro/aiproxy/api/settings/probe-context', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+                protocol: params.protocol,
+                base_url: params.baseUrl,
+                api_key: params.apiKey,
+                model: params.model,
+            })
+        }).then(function(response) {
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+
+            var reader = response.body.getReader();
+            var decoder = new TextDecoder();
+            var buffer = '';
+
+            function readStream() {
+                return reader.read().then(function(result) {
+                    if (result.done) {
+                        return;
+                    }
+                    buffer += decoder.decode(result.value, { stream: true });
+                    var lines = buffer.split('\n');
+                    buffer = lines.pop();
+                    for (var i = 0; i < lines.length; i++) {
+                        var line = lines[i].trim();
+                        if (!line.startsWith('data: ')) {
+                            continue;
+                        }
+                        var data = line.slice(6);
+                        if (data === '[DONE]') {
+                            continue;
+                        }
+                        try {
+                            handleProbeEvent(JSON.parse(data));
+                        } catch (e) {
+                            // 忽略单行解析错误，继续处理后续事件
+                        }
+                    }
+                    return readStream();
+                });
+            }
+
+            return readStream();
+        }).catch(function(err) {
+            summaryEl.html('<span class="error-text">探测失败</span>');
+            appendLog('请求失败：' + err.message, 'probe-error');
+        });
+    }
 
     // 弹出模型选择层
     function openModelPicker(models, count) {

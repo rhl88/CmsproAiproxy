@@ -1,6 +1,6 @@
 # CmsPro AI 模型聚合代理应用文档
 
-> 版本：3.16.0 | 更新日期：2026-11-09
+> 版本：3.17.0 | 更新日期：2026-11-20
 > 适用系统：CmsPro v5.0.0+
 > 应用ID：`cmspro.aiproxy`
 > 依赖应用：无
@@ -528,6 +528,7 @@ POST /api/anthropic/v1/messages
 | PUT | `/admin/cmspro/aiproxy/api/settings` | 更新配置 |
 | POST | `/admin/cmspro/aiproxy/api/settings/test-connection` | 测试连接并获取模型列表 |
 | POST | `/admin/cmspro/aiproxy/api/settings/test-chat` | 流式对话测试 |
+| POST | `/admin/cmspro/aiproxy/api/settings/probe-context` | 二分探测模型真实可用上下文上限（SSE 流式返回进度） |
 
 #### 接口测试
 
@@ -1208,6 +1209,23 @@ $suggestions = $service->suggestMappings($models, $categories);
 - 「测试连接」：拉取对应协议的模型列表并填充到「模型 ID」
 - 「推理强度」（位于「模型 ID」右侧）：可选「关闭（默认）/低/中/高」，选中后在对话请求中下发 `reasoning_effort`（`low`/`medium`/`high`）——适用于上游支持推理强度的 OpenAI 协议与 Cline 协议渠道，用于请求上游思考摘要便于验证思考过程输出；选「关闭」时不携带该字段，请求行为与此前完全一致
 - 右侧「对话测试」：输入测试内容发起流式对话，实时渲染回复与思考内容
+- 「探测上下文上限」：以二分法实测模型真实可用上下文（详见下方说明）
+
+**上下文上限探测**：
+
+背景：OpenAI 兼容标准没有接口返回真实可用上下文窗口；`/v1/models` 中的标称值（如 128K）不等于服务商平台实际限制，也不等于模型长文本有效召回窗口。配置过小会返回上下文超限错误，配置过大则可能被上游网关静默截断 messages（不报错但丢失历史，是最难发现的一类故障）。
+
+探测流程（后端 `SettingsController::probeContext`，逻辑实现于 `Services/ContextProbeService`）：
+
+1. **元信息优先**：请求上游 `/models`，读取 `context_length` / `max_input_tokens` / `context_window` 等扩展字段（Gemini 读取 `inputTokenLimit`），作为二分上界初值；未返回时按 128K 保守上界。
+2. **二分 + 干草堆校验**：构造长文本并在中部埋入唯一随机编码（needle），按当前目标规模发起非流式对话：
+   - 返回 4xx 且命中上下文超限关键词（硬超限）→ 下调上界；
+   - 返回 200 但回复中找不到编码（静默截断）→ 下调上界；
+   - 返回 200 且原样返回编码 → 该规模确认可用，上调下界。
+3. **token 校准**：读取上游 `usage.prompt_tokens` 校准本地估算系数（中文按 1 字 ≈ 1 token，其他按 4 字符 ≈ 1 token），修正后续干草堆规模。
+4. **输出结果**：区间收敛到 1K 以内或达到 14 次探测后结束，输出实测安全输入上限、首个不可用点，并按 `guard_limit = 安全输入上限 - 预留输出（4096） - 安全余量（≥128K 模型 8192，其余 2048）` 给出网关建议值。
+
+实现约束：探测仅由后台手动触发，不进入线上请求链路；单次探测通常发起 5~10 次长文本请求，消耗较多 token；鉴权/路径/限流等非上下文错误会立即中止并展示上游原始错误。
 
 **入口与自动填充**：
 - 后台菜单「AI代理 → 接口测试」手动进入
@@ -1346,3 +1364,4 @@ $suggestions = $service->suggestMappings($models, $categories);
 | 3.14.1 | 2026-08-19 | 修复客户端频繁报 `Stream error: SSE stream error: Transport error: error decoding response body (4028)`（对比宝塔面板内置 AI 代码定位的三层防护缺失）：① 流内 error 抛异常——三个 Adapter（OpenAI/Gemini/Anthropic）识别流中携带的 error 载荷（模型下线、内容审核、余额不足等 200 状态错误流）改为抛异常走降级链换渠道，错误为流首事件时在 rewind() 阶段拦截（此前静默跳过导致空流透传，魔搭社区空流率 88% 的主因）；Anthropic 协议 error 事件检测前置到 messageStart 输出之前；② 空流检测（对齐宝塔"API 无任何返回抛异常"）——流结束无任何有效内容（text/thinking/tool_call 均无）时 Adapter 层与 ProxyService 层双重抛异常触发降级，工具调用流（tool_calls/functionCall/tool_use）是有效输出不误伤，此前空流被记录为成功日志（status=1）；③ 续接收尾重构——finish_reason=length 自动续接时跳过 message_end 输出（不发 finish chunk 和 [DONE]），续接流结束后统一收尾，客户端收到单条连续流（此前续接在 [DONE] 后追加数据形成矛盾流）；同版本修复续接内容累积 data key bug（deltaText 事件 key 为 content 而非 text，恒空导致续接永不触发）；④ 错误 chunk 补全 OpenAI 格式——StreamFormatter 错误输出补全 id/object/created/model/choices 结构（缺失 choices 是严格解析客户端 4028 解码错误主因），无前置 messageStart 时 id/model 空串兜底。测试：新增 StreamErrorHandlingTest 14 用例（流内 error 首事件/中途/消息缺失、Anthropic 协议、完全空流/非 SSE 格式/有 start 无 delta、正常流与工具调用流回归、流内 error/空流触发渠道降级、续接参数、错误 chunk 结构与兜底），应用全量 192 测试/751 断言通过 |
 | 3.14.2 | 2026-08-19 | 渠道失败策略与后台体验优化（日志实测诊断：新版本后 18 个失败请求 17 个降级成功用户已拿到回复，但存在三类浪费/误显问题）。核心三项：① connect_error 连接失败标记渠道 300 秒冷却（复用限流冷却字段）——连接拒绝/超时短期无法自愈，不冷却导致每个新请求都重复撞同一渠道浪费尝试预算与连接等待时间（实测 AMD 渠道 6 连 Connection refused 每次都被重新选中）；② 5xx 服务端错误跳过 Key 切换直接降级渠道——故障在上游服务本身与 Key 无关，切 Key 重试必然同样失败、快速烧光尝试预算（实测基元律动 503 连切 4 个 Key 耗尽预算导致唯一彻底失败）；③ 调用日志失败记录附加最终结局 final_outcome（同一 request_id 存在 status∈{1,2} 记录即 recovered 中间失败已降级恢复，否则 final_fail 最终失败），批量查询避免 N+1，日志页状态列与详情弹窗展示「已降级恢复/最终失败」徽章，区分中间失败与最终失败。同批后台优化：④ 额度列表多 Key 渠道的上限/已用/剩余/百分比四列渲染为「N 个 Key」徽章，点击弹层展示各 Key 独立用量明细（列表接口返回 keys_usage，统计口径与 Key 使用明细一致：仅成功调用、自上次重置起），Key 使用明细占比基准由 quota_used 修正为 quota_limit 并补充 used/remaining/quota_limit 字段；⑤ 渠道管理体验——列表新增渠道名称搜索，复制渠道时可选是否一并复制额度配置（已使用量归零仅复制配置），上下文探测失败时恢复行内原内容并以摘要气泡提示，测试对话弹窗开启最大化按钮；⑥ 统计大屏由卡片布局重构为表格布局（信息密度提升，行展开查看渠道明细），新增模型分组过滤下拉（dashboard 接口支持 group_id 参数）；⑦ 接口测试页默认填充系统配置中的 API 密钥。测试：新增 ChannelFailurePolicyTest 3 用例（连接失败冷却与后续跳过、5xx 不切 Key 直接降级、失败日志最终结局），QuotaKeyUsageTest/QuotaEnforcementTest/SessionAffinityTest 适配调整，全量 196 测试/769 断言通过 |
 | 3.15.0 | 2026-10-19 | 接口测试页新增「推理强度」下拉（关闭（默认）/低/中/高），选中后随对话请求下发 `reasoning_effort`（`low`/`medium`/`high`，OpenAI 与 Cline 协议生效，Gemini/Anthropic 不适用），用于请求上游思考摘要、验证思考过程输出；选「关闭」时不携带该字段，请求行为不变。后端 `SettingsController::testChat` 校验参数并仅在非空时下发；测试增至 232 用例、907 断言 |
+| 3.17.0 | 2026-11-20 | 接口测试页新增「探测上下文上限」按钮（POST `/api/settings/probe-context`，SSE 实时进度）：① 优先读取上游 `/models` 元信息（`context_length`/`max_input_tokens`/`context_window`/Gemini `inputTokenLimit` 等）作为二分上界初值，缺失时按 128K；② 二分构造干草堆长文本并在中部埋入唯一随机编码（needle），同时识别硬超限（4xx 命中上下文错误关键词）与静默截断（2xx 但回复丢失编码），收敛精度 1K、最多 14 次请求；③ 用上游 `usage.prompt_tokens` 校准本地 token 估算系数，降低中英文分词差异导致的规模偏差；④ 输出实测安全输入上限、首个不可用点与网关建议值 `guard_limit = 安全输入上限 - 预留输出(4096) - 安全余量(≥128K 模型 8192，其余 2048)`；⑤ 鉴权/路径/限流等非上下文错误立即中止并展示上游原始错误，探测仅后台手动触发、不进入线上链路。探测逻辑封装于 `Services/ContextProbeService`，测试：新增 `ContextProbeServiceTest` 11 用例（token 估算、干草堆规模与 needle 居中、needle 格式、ok/truncated/overflow/error 判定、OpenAI 与 Gemini 元信息解析、guard_limit、三协议请求构造） |

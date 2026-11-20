@@ -3,6 +3,7 @@
 namespace App\Apps\CmsproAiproxy\Controllers\Admin;
 
 use App\Apps\CmsproAiproxy\Adapters\ClineAdapter;
+use App\Apps\CmsproAiproxy\Services\ContextProbeService;
 use App\Enums\Status;
 use App\Http\Responses\ApiResponse;
 use App\Models\ConfigGroup;
@@ -11,6 +12,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Log;
 
 class SettingsController extends Controller
 {
@@ -175,6 +177,320 @@ class SettingsController extends Controller
                 'X-Accel-Buffering' => 'no',
             ]
         );
+    }
+
+    /**
+     * 接口测试：探测模型真实可用上下文上限
+     *
+     * 策略（参考 OpenAI 兼容生态通用做法）：
+     * 1. 优先读取上游 /models 元信息中的标称上下文，作为二分上界初值；
+     * 2. 二分构造「干草堆 + needle」长文本请求，识别硬超限（报错）与静默截断（响应正常但丢失编码）；
+     * 3. 输出实测安全输入上限，并按「总窗口 = 输入 + 输出」给出网关 guard_limit 建议。
+     *
+     * 探测会消耗较多 token，仅供后台手动触发，不进入线上请求链路。
+     */
+    public function probeContext(Request $request)
+    {
+        $data = $request->validate([
+            'protocol' => 'required|in:openai,gemini,anthropic,cline',
+            'base_url' => 'required|string',
+            'api_key' => 'nullable|string',
+            'model' => 'required|string|max:255',
+            'max_limit' => 'nullable|integer|min:2048|max:4194304',
+        ]);
+
+        return response()->stream(
+            function () use ($data) {
+                $this->runContextProbe($data);
+            },
+            200,
+            [
+                'Content-Type' => 'text/event-stream',
+                'Cache-Control' => 'no-cache',
+                'X-Accel-Buffering' => 'no',
+            ]
+        );
+    }
+
+    /**
+     * 执行上下文探测主流程，通过 SSE 逐步推送进度
+     */
+    protected function runContextProbe(array $data): void
+    {
+        // 探测由多次上游长请求组成，需忽略 PHP 默认脚本超时
+        @set_time_limit(0);
+
+        try {
+            $probe = $this->bootProbe($data);
+            $result = $this->runProbeLoop($probe);
+
+            if ($result['error'] !== null) {
+                // 非上下文类错误（鉴权/路径/限流等）无法继续二分，直接终止并提示原因
+                $this->emitProbeEvent(['type' => 'error', 'message' => $result['error']]);
+            } elseif ($result['low'] <= 0) {
+                $this->emitProbeEvent([
+                    'type' => 'error',
+                    'message' => '所有探测请求均未通过（最小探测规模 512 token 亦失败），请检查协议、接口地址、密钥与模型 ID',
+                ]);
+            } else {
+                $this->emitProbeDone($probe, $result);
+            }
+
+            $this->finishProbeStream();
+        } catch (ConnectException $e) {
+            $this->emitProbeEvent(['type' => 'error', 'message' => '连接上游失败：' . $e->getMessage()]);
+            $this->finishProbeStream();
+        } catch (\Throwable $e) {
+            $this->emitProbeEvent(['type' => 'error', 'message' => '探测异常：' . $e->getMessage()]);
+            $this->finishProbeStream();
+        }
+    }
+
+    /**
+     * 初始化探测上下文：读取元信息、生成 needle、确定二分上界
+     */
+    protected function bootProbe(array $data): array
+    {
+        $service = app(ContextProbeService::class);
+        $emit = fn (array $payload) => $this->emitProbeEvent($payload);
+
+        $emit(['type' => 'stage', 'message' => '读取上游模型元信息…']);
+        [$nominalContext, $nominalOutput] = $this->fetchNominalContext($data);
+        $emit([
+            'type' => 'nominal',
+            'context' => $nominalContext,
+            'max_output' => $nominalOutput,
+        ]);
+
+        $upper = $this->resolveProbeUpperBound($data, $nominalContext);
+        $emit(['type' => 'stage', 'message' => '开始二分探测，上界 ' . $upper . ' token…']);
+
+        return [
+            'service' => $service,
+            'data' => $data,
+            'needle' => $service->makeNeedle(),
+            'emit' => $emit,
+            'factor' => 1.0,
+            'attempt' => 0,
+            'upper' => $upper,
+            'nominal_context' => $nominalContext,
+            'nominal_max_output' => $nominalOutput,
+            'started_at' => microtime(true),
+        ];
+    }
+
+    /**
+     * 执行二分探测循环
+     *
+     * @return array{low: int, high: int, error: string|null}
+     */
+    protected function runProbeLoop(array &$probe): array
+    {
+        $low = 0;
+        $high = $probe['upper'];
+
+        // 区间收敛到 1K 内即停止；最多 14 次请求（覆盖 4M 上界）
+        while ($high - $low > ContextProbeService::CONVERGENCE
+            && $probe['attempt'] < 14
+            && connection_aborted() === 0
+        ) {
+            $mid = $this->nextProbeTarget($low, $high);
+            $probe['attempt']++;
+            $result = $this->probeOnce($probe, $mid);
+
+            if ($result['result'] === 'error') {
+                return ['low' => $low, 'high' => $high, 'error' => $result['message']];
+            }
+
+            if ($result['result'] === 'ok') {
+                $low = $mid;
+                $probe['factor'] = $this->calibrateFactor($result, $probe['factor']);
+            } else {
+                // 硬超限与静默截断都说明该规模不可用
+                $high = $mid;
+            }
+        }
+
+        return ['low' => $low, 'high' => $high, 'error' => null];
+    }
+
+    /**
+     * 计算下一个二分探测目标（按 512 token 对齐）
+     */
+    protected function nextProbeTarget(int $low, int $high): int
+    {
+        $mid = (int) (floor((($low + $high) / 2) / 512) * 512);
+
+        return $mid <= $low ? $low + 512 : $mid;
+    }
+
+    /**
+     * 推送探测完成事件
+     */
+    protected function emitProbeDone(array $probe, array $result): void
+    {
+        $limits = $probe['service']->computeGuardLimit($result['low']);
+        $probe['emit']([
+            'type' => 'done',
+            'safe_max_input' => $result['low'],
+            'upper_bound' => $result['high'],
+            'guard_limit' => $limits['guard_limit'],
+            'reserve_output' => $limits['reserve_output'],
+            'safety_gap' => $limits['safety_gap'],
+            'nominal_context' => $probe['nominal_context'],
+            'nominal_max_output' => $probe['nominal_max_output'],
+            'attempts' => $probe['attempt'],
+            'duration_ms' => (int) round((microtime(true) - $probe['started_at']) * 1000),
+        ]);
+    }
+
+    /**
+     * 读取上游 /models 元信息中的标称上下文与最大输出
+     *
+     * @return array{0: int|null, 1: int|null}
+     */
+    protected function fetchNominalContext(array $data): array
+    {
+        try {
+            [$url, $headers] = $this->buildModelsRequest(
+                $data['protocol'],
+                rtrim($data['base_url'], '/'),
+                $data['api_key'] ?? ''
+            );
+            $client = new Client([
+                'timeout' => 20,
+                'connect_timeout' => 10,
+                'http_errors' => false,
+                'verify' => $this->shouldVerifySsl(),
+                'allow_redirects' => false,
+            ]);
+            $response = $client->get($url, ['headers' => $headers]);
+            if ($response->getStatusCode() >= 400) {
+                return [null, null];
+            }
+
+            return app(ContextProbeService::class)->extractNominalContext(
+                $data['protocol'],
+                (string) $response->getBody(),
+                $data['model']
+            );
+        } catch (\Throwable $e) {
+            // 元信息缺失不影响二分探测（仅上界初值保守化），记录日志即可
+            Log::info('SettingsController::fetchNominalContext 模型元信息读取失败（非致命）', [
+                'model' => $data['model'] ?? '',
+                'error' => $e->getMessage(),
+            ]);
+            return [null, null];
+        }
+    }
+
+    /**
+     * 解析探测上界：显式参数 > 元信息标称值 > 默认 128k
+     */
+    protected function resolveProbeUpperBound(array $data, ?int $nominalContext): int
+    {
+        $upper = $data['max_limit'] ?? $nominalContext ?? ContextProbeService::DEFAULT_MAX_LIMIT;
+        $upper = (int) $upper;
+
+        return min(
+            max($upper, ContextProbeService::MIN_LIMIT * 2),
+            ContextProbeService::ABSOLUTE_MAX_LIMIT
+        );
+    }
+
+    /**
+     * 发起一次探测请求并返回判定结果
+     *
+     * @return array{result: string, message: string, prompt_tokens: int|null, estimated: int}
+     */
+    protected function probeOnce(array $probe, int $target): array
+    {
+        $service = $probe['service'];
+        // 按上游真实计费口径校准干草堆规模，减少估算偏差
+        $factor = max(0.2, min(3.0, (float) $probe['factor']));
+        $haystack = $service->buildHaystack((int) round($target / $factor), $probe['needle']);
+        [$url, $headers, $body] = $service->buildRequest($probe['data'], $haystack['prompt']);
+
+        $probe['emit']([
+            'type' => 'probe_start',
+            'attempt' => $probe['attempt'],
+            'target' => $target,
+            'estimated' => $haystack['estimated_tokens'],
+        ]);
+
+        $client = new Client([
+            'timeout' => 300,
+            'connect_timeout' => 15,
+            'http_errors' => false,
+            'verify' => $this->shouldVerifySsl(),
+            'allow_redirects' => false,
+        ]);
+
+        $startedAt = microtime(true);
+        $response = $client->post($url, ['headers' => $headers, 'json' => $body]);
+        $elapsed = (int) round((microtime(true) - $startedAt) * 1000);
+
+        $judge = $service->judge(
+            $probe['data']['protocol'],
+            $response->getStatusCode(),
+            (string) $response->getBody(),
+            $probe['needle']
+        );
+        $judge['duration_ms'] = $elapsed;
+        $judge['estimated'] = $haystack['estimated_tokens'];
+
+        $probe['emit']([
+            'type' => 'probe_result',
+            'attempt' => $probe['attempt'],
+            'target' => $target,
+            'result' => $judge['result'],
+            'message' => $judge['message'],
+            'prompt_tokens' => $judge['prompt_tokens'],
+            'estimated' => $haystack['estimated_tokens'],
+            'duration_ms' => $elapsed,
+        ]);
+
+        return $judge;
+    }
+
+    /**
+     * 依据上游 usage.prompt_tokens 校准本地 token 估算系数
+     */
+    protected function calibrateFactor(array $result, float $current): float
+    {
+        $promptTokens = $result['prompt_tokens'] ?? null;
+        $estimated = $result['estimated'] ?? 0;
+        if (!is_numeric($promptTokens) || $estimated <= 0) {
+            return $current;
+        }
+
+        $ratio = (float) $promptTokens / (float) $estimated;
+
+        return $ratio >= 0.3 && $ratio <= 3.0 ? $ratio : $current;
+    }
+
+    /**
+     * 输出 SSE 探测事件
+     */
+    protected function emitProbeEvent(array $payload): void
+    {
+        echo 'data: ' . json_encode($payload, JSON_UNESCAPED_UNICODE) . "\n\n";
+        if (ob_get_level() > 0) {
+            ob_flush();
+        }
+        flush();
+    }
+
+    /**
+     * 结束探测 SSE 流
+     */
+    protected function finishProbeStream(): void
+    {
+        echo 'data: [DONE]' . "\n\n";
+        if (ob_get_level() > 0) {
+            ob_flush();
+        }
+        flush();
     }
 
     /**
