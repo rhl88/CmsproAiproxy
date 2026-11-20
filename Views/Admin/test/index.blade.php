@@ -425,6 +425,14 @@ layui.use(['form', 'jquery', 'layer'], function() {
                     }
                     detail += '，耗时 ' + Math.round((evt.duration_ms || 0) / 1000) + 's';
                     appendLog(detail, 'probe-' + evt.result);
+                    // 非成功结果展示模型回复片段，便于区分「真截断」与「未按指令回显」
+                    if (evt.result !== 'ok' && evt.reply) {
+                        var reply = String(evt.reply);
+                        if (reply.length > 120) {
+                            reply = reply.slice(0, 120) + '…';
+                        }
+                        appendLog('      回复：' + reply, 'probe-' + evt.result);
+                    }
                     break;
                 case 'done':
                     summaryEl.text('探测完成');

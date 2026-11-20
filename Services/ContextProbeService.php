@@ -31,8 +31,13 @@ class ContextProbeService
     /** 二分收敛精度（token） */
     public const CONVERGENCE = 1024;
 
-    /** 单次探测请求允许的最大输出 token（仅需模型回显编码） */
-    public const PROBE_MAX_OUTPUT = 64;
+    /**
+     * 单次探测请求允许的最大输出 token
+     *
+     * 需预留足够空间：推理模型的思考 token 也计入输出上限，取值过小会导致
+     * content 为空或答案被截断，从而被误判为静默截断。
+     */
+    public const PROBE_MAX_OUTPUT = 512;
 
     /** needle 随机字符集（去掉易混淆的 I/O/0/1） */
     private const NEEDLE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -191,7 +196,7 @@ class ContextProbeService
     /**
      * 判定一次探测请求的结果
      *
-     * @return array{result: string, message: string, prompt_tokens: int|null}
+     * @return array{result: string, message: string, prompt_tokens: int|null, reply: string}
      *         result 取值：ok（完整可见）/ overflow（硬超限）/ truncated（静默截断）/ error（其他错误）
      */
     public function judge(string $protocol, int $status, string $rawBody, string $needle): array
@@ -207,16 +212,79 @@ class ContextProbeService
             }
 
             $answer = $this->parseAnswer($protocol, $json);
-            $found = $answer !== '' && stripos($answer, $needle) !== false;
+            $reply = $this->snippet($answer);
+
+            // 部分网关把超限提示以 200 文本返回，仍按硬超限处理
+            if ($this->isOverflowAnswer($reply)) {
+                return [
+                    'result' => 'overflow',
+                    'message' => $reply,
+                    'prompt_tokens' => $promptTokens,
+                    'reply' => $reply,
+                ];
+            }
+
+            $found = $this->matchesNeedle($answer, $needle);
+
+            if ($found) {
+                $message = '成功返回编码，上下文完整可见';
+            } elseif ($reply === '') {
+                $message = '响应正常但回复为空，疑似被静默截断或输出被思考 token 占用';
+            } else {
+                $message = '响应正常但未找到编码，疑似被静默截断或模型未按要求回显';
+            }
 
             return [
                 'result' => $found ? 'ok' : 'truncated',
-                'message' => $found ? '成功返回编码，上下文完整可见' : '响应正常但未找到编码，疑似被静默截断',
+                'message' => $message,
                 'prompt_tokens' => $promptTokens,
+                'reply' => $reply,
             ];
         }
 
         return $this->judgeFailure($rawBody, $promptTokens);
+    }
+
+    /**
+     * 判定回复中是否包含 needle
+     *
+     * 归一化比较（忽略大小写、短横线与空格），兼容模型把编码改写为
+     * 「z7s9k-82gq」「Z7S9K 82GQ」「Z7S9K82GQ」等情况，避免误判为静默截断。
+     */
+    private function matchesNeedle(string $answer, string $needle): bool
+    {
+        if ($answer === '') {
+            return false;
+        }
+
+        $normalize = static fn (string $text): string
+            => strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $text));
+
+        return str_contains($normalize($answer), $normalize($needle));
+    }
+
+    /**
+     * 模型回复本身即为上下文超限提示（严格匹配，避免误伤普通回答中的「超出」等词）
+     */
+    private function isOverflowAnswer(string $answer): bool
+    {
+        if ($answer === '') {
+            return false;
+        }
+
+        $pattern = '/context[\s_-]?(length|window|limit)|maximum\s+context|too\s+many\s+tokens|'
+            . 'prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|'
+            . '上下文(长度|窗口|上限)|(超出|超过).{0,8}(上下文|长度|上限)/ui';
+
+        return (bool) preg_match($pattern, $answer);
+    }
+
+    /**
+     * 截取回复片段用于诊断展示
+     */
+    private function snippet(string $text): string
+    {
+        return mb_substr(trim($text), 0, 200, 'UTF-8');
     }
 
     /**
@@ -230,6 +298,7 @@ class ContextProbeService
                 'result' => 'overflow',
                 'message' => $message !== '' ? $message : '上游返回上下文超限错误',
                 'prompt_tokens' => $promptTokens,
+                'reply' => '',
             ];
         }
 
@@ -237,6 +306,7 @@ class ContextProbeService
             'result' => 'error',
             'message' => $message !== '' ? $message : '上游返回错误',
             'prompt_tokens' => $promptTokens,
+            'reply' => '',
         ];
     }
 
@@ -264,10 +334,27 @@ class ContextProbeService
                 }
                 return $text;
             default: // openai / cline
-                $content = $json['choices'][0]['message']['content'] ?? '';
-                if (is_string($content)) {
+                $message = $json['choices'][0]['message'] ?? [];
+                $content = is_array($message) ? ($message['content'] ?? '') : '';
+
+                if (is_string($content) && trim($content) !== '') {
                     return $content;
                 }
+
+                // 推理模型可能只返回思考内容，答案可能落在 reasoning 字段
+                $reasoning = is_array($message)
+                    ? ($message['reasoning_content'] ?? $message['reasoning'] ?? '')
+                    : '';
+                if (is_string($reasoning) && trim($reasoning) !== '') {
+                    return $reasoning;
+                }
+
+                // 兼容旧版文本补全字段
+                $legacy = $json['choices'][0]['text'] ?? '';
+                if (is_string($legacy) && trim($legacy) !== '') {
+                    return $legacy;
+                }
+
                 // 新版 content 可能为分段数组
                 $text = '';
                 foreach ((array) $content as $part) {

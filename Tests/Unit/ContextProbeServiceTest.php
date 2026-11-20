@@ -125,6 +125,51 @@ class ContextProbeServiceTest extends TestCase
     }
 
     /**
+     * 判定：模型改写编码格式（小写/去连字符）仍视为完整可见
+     */
+    public function test_judge_ok_when_needle_reformatted(): void
+    {
+        $body = json_encode([
+            'choices' => [['message' => ['content' => '关键编码是 z7s9k 82gq 请查收']]],
+        ]);
+
+        $result = $this->service()->judge('openai', 200, (string) $body, 'Z7S9K-82GQ');
+
+        $this->assertSame('ok', $result['result']);
+    }
+
+    /**
+     * 判定：模型回复本身即上下文超限提示时按硬超限处理
+     */
+    public function test_judge_overflow_when_answer_reports_context_limit(): void
+    {
+        $body = json_encode([
+            'choices' => [['message' => ['content' => '上下文长度超出上限，请缩短输入后重试']]],
+        ]);
+
+        $result = $this->service()->judge('openai', 200, (string) $body, 'Z7S9K-82GQ');
+
+        $this->assertSame('overflow', $result['result']);
+    }
+
+    /**
+     * 判定：推理模型仅返回 reasoning_content 时也能读到编码
+     */
+    public function test_judge_ok_when_answer_only_in_reasoning_content(): void
+    {
+        $body = json_encode([
+            'choices' => [[
+                'message' => ['content' => '', 'reasoning_content' => '已找到关键编码 Z7S9K-82GQ'],
+            ]],
+        ]);
+
+        $result = $this->service()->judge('openai', 200, (string) $body, 'Z7S9K-82GQ');
+
+        $this->assertSame('ok', $result['result']);
+        $this->assertStringContainsString('Z7S9K-82GQ', $result['reply']);
+    }
+
+    /**
      * 元信息解析：OpenAI 兼容网关扩展字段
      */
     public function test_extract_nominal_context_from_openai_models(): void

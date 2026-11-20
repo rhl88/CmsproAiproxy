@@ -230,7 +230,9 @@ class SettingsController extends Controller
             } elseif ($result['low'] <= 0) {
                 $this->emitProbeEvent([
                     'type' => 'error',
-                    'message' => '所有探测请求均未通过（最小探测规模 512 token 亦失败），请检查协议、接口地址、密钥与模型 ID',
+                    'message' => '所有探测请求均未通过（最小探测规模 512 token 亦失败）。'
+                        . $this->describeLastProbe($result['last'] ?? null)
+                        . '；请检查协议、接口地址、密钥与模型 ID，或更换能按指令回显的模型重试',
                 ]);
             } else {
                 $this->emitProbeDone($probe, $result);
@@ -282,12 +284,13 @@ class SettingsController extends Controller
     /**
      * 执行二分探测循环
      *
-     * @return array{low: int, high: int, error: string|null}
+     * @return array{low: int, high: int, error: string|null, last: array|null}
      */
     protected function runProbeLoop(array &$probe): array
     {
         $low = 0;
         $high = $probe['upper'];
+        $last = null;
 
         // 区间收敛到 1K 内即停止；最多 14 次请求（覆盖 4M 上界）
         while ($high - $low > ContextProbeService::CONVERGENCE
@@ -297,9 +300,10 @@ class SettingsController extends Controller
             $mid = $this->nextProbeTarget($low, $high);
             $probe['attempt']++;
             $result = $this->probeOnce($probe, $mid);
+            $last = ['target' => $mid] + $result;
 
             if ($result['result'] === 'error') {
-                return ['low' => $low, 'high' => $high, 'error' => $result['message']];
+                return ['low' => $low, 'high' => $high, 'error' => $result['message'], 'last' => $last];
             }
 
             if ($result['result'] === 'ok') {
@@ -311,7 +315,24 @@ class SettingsController extends Controller
             }
         }
 
-        return ['low' => $low, 'high' => $high, 'error' => null];
+        return ['low' => $low, 'high' => $high, 'error' => null, 'last' => $last];
+    }
+
+    /**
+     * 描述最后一次探测结果，供全部失败时诊断
+     */
+    protected function describeLastProbe(?array $last): string
+    {
+        if (empty($last)) {
+            return '未获取到有效响应';
+        }
+
+        $reply = trim((string) ($last['reply'] ?? ''));
+        $detail = $reply === ''
+            ? '模型回复为空（可能思考 token 占满输出或上游截断）'
+            : '最后回复：' . $reply;
+
+        return '最后探测规模 ' . (int) ($last['target'] ?? 0) . ' token，' . $detail;
     }
 
     /**
@@ -401,7 +422,7 @@ class SettingsController extends Controller
     /**
      * 发起一次探测请求并返回判定结果
      *
-     * @return array{result: string, message: string, prompt_tokens: int|null, estimated: int}
+     * @return array{result: string, message: string, prompt_tokens: int|null, reply: string, estimated: int}
      */
     protected function probeOnce(array $probe, int $target): array
     {
@@ -446,6 +467,7 @@ class SettingsController extends Controller
             'result' => $judge['result'],
             'message' => $judge['message'],
             'prompt_tokens' => $judge['prompt_tokens'],
+            'reply' => $judge['reply'] ?? '',
             'estimated' => $haystack['estimated_tokens'],
             'duration_ms' => $elapsed,
         ]);
