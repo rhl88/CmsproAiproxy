@@ -72,6 +72,10 @@
     .probe-log .probe-truncated { color: #ffc53d; }
     .probe-result-card { margin-top: 12px; padding: 12px; background: #f6ffed; border: 1px solid #b7eb8f; border-radius: 4px; }
     .probe-result-title { font-weight: 600; color: #333; margin-bottom: 8px; }
+    .probe-window { margin-bottom: 10px; padding: 10px 12px; background: #f0f7ff; border: 1px solid #d6e8ff; border-radius: 4px; }
+    .probe-window-title { font-size: 12px; color: #1e9fff; margin-bottom: 6px; }
+    .probe-window-row { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; color: #555; padding: 2px 0; }
+    .probe-window-row b { color: #1f2d3d; font-size: 14px; }
     .probe-kv { display: flex; justify-content: space-between; font-size: 13px; color: #666; padding: 2px 0; }
     .probe-kv b { color: #1f2d3d; }
     .probe-result-formula { margin-top: 8px; font-size: 12px; color: #888; }
@@ -319,6 +323,21 @@ layui.use(['form', 'jquery', 'layer'], function() {
         return value === null || value === undefined || value === '' ? '-' : Number(value).toLocaleString('en-US');
     }
 
+    // token 数值转「简短单位 = 原始数值」，如 1048576 → 1M = 1,048,576；131072 → 128K = 131,072
+    function formatWindow(value) {
+        if (value === null || value === undefined || value === '' || Number(value) <= 0) {
+            return '-';
+        }
+        var num = Number(value);
+        var short = String(num);
+        if (num >= 1048576) {
+            short = parseFloat((num / 1048576).toFixed(2)) + 'M';
+        } else if (num >= 1024) {
+            short = parseFloat((num / 1024).toFixed(2)) + 'K';
+        }
+        return short + ' = ' + formatTokens(num);
+    }
+
     // 打开探测进度弹层
     function openProbePanel(params) {
         var html = '<div class="probe-panel">'
@@ -355,22 +374,28 @@ layui.use(['form', 'jquery', 'layer'], function() {
         }
 
         function renderProbeResult(data) {
-            var rows = kv('实测安全输入上限', formatTokens(data.safe_max_input) + ' token')
-                + kv('建议网关 guard_limit', formatTokens(data.guard_limit) + ' token')
+            // 输入窗口取实测安全上限；输出窗口取上游 /models 元信息，缺失时明确提示需人工填写
+            var outputWindow = data.nominal_max_output
+                ? formatWindow(data.nominal_max_output) + ' token'
+                : '未获取（上游未返回，请按服务商文档填写）';
+            var windows = '<div class="probe-window">'
+                + '<div class="probe-window-title">上下文窗口（可直接填入 Agent 工具）</div>'
+                + '<div class="probe-window-row"><span>输入上下文</span><b>' + formatWindow(data.safe_max_input) + ' token</b></div>'
+                + '<div class="probe-window-row"><span>最大输出</span><b>' + outputWindow + '</b></div>'
+                + '</div>';
+
+            var rows = kv('建议网关 guard_limit', formatWindow(data.guard_limit) + ' token')
                 + kv('二分上界（首个不可用点）', formatTokens(data.upper_bound) + ' token');
             if (data.nominal_context) {
-                rows += kv('上游标称上下文', formatTokens(data.nominal_context) + ' token');
-            }
-            if (data.nominal_max_output) {
-                rows += kv('上游标称最大输出', formatTokens(data.nominal_max_output) + ' token');
+                rows += kv('上游标称上下文（总窗口）', formatWindow(data.nominal_context) + ' token');
             }
             rows += kv('探测次数 / 耗时', data.attempts + ' 次 / ' + Math.round((data.duration_ms || 0) / 1000) + 's');
 
             resultEl.html('<div class="probe-result-card">'
-                + '<div class="probe-result-title">探测结果</div>' + rows
+                + '<div class="probe-result-title">探测结果</div>' + windows + rows
                 + '<div class="probe-result-formula">guard_limit = 安全输入上限 - 预留输出 ' + formatTokens(data.reserve_output)
                 + ' - 安全余量 ' + formatTokens(data.safety_gap) + '（总窗口 = 输入 messages + 输出 max_tokens）</div>'
-                + '<div class="probe-result-tips">安全输入上限为实测值：更大规模已出现硬超限或被静默截断。建议把渠道上下文限制配置为 guard_limit，避免请求被上游拒绝或对话悄悄丢失历史。</div>'
+                + '<div class="probe-result-tips">输入上下文为实测值：更大规模已出现硬超限或被静默截断，可直接填入 Agent 工具的上下文窗口；若同时限制输入与输出，请填 guard_limit。最大输出取自上游 /models 元信息，未返回时需按服务商文档填写。</div>'
                 + '</div>');
         }
 
@@ -403,7 +428,8 @@ layui.use(['form', 'jquery', 'layer'], function() {
                     break;
                 case 'done':
                     summaryEl.text('探测完成');
-                    appendLog('· 探测完成：安全输入上限 ' + formatTokens(evt.safe_max_input) + ' token');
+                    appendLog('· 探测完成：输入上下文 ' + formatWindow(evt.safe_max_input) + ' token，最大输出 '
+                        + (evt.nominal_max_output ? formatWindow(evt.nominal_max_output) + ' token' : '未获取'));
                     renderProbeResult(evt);
                     break;
                 case 'error':
