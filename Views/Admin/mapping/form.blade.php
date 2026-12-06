@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,98 +9,115 @@
     <link rel="stylesheet" href="{{ asset('Admin/css/admin.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/variables.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/reset.css') }}">
+    <style>
+        html, body { height: 100%; margin: 0; overflow: hidden; background: #fff; }
+        *, *::before, *::after { box-sizing: border-box; }
+        .layui-form { height: 100%; background: #fff; }
+        .layui-form > .layui-row { height: calc(100vh - 52px); overflow-y: auto; padding: 15px; margin: 0; background: #fff; }
+        .bottom { height: 52px; background: #fff; border-top: 1px solid #e6e6e6; text-align: right; }
+        .bottom .button-container { display: inline-block; line-height: 52px; padding-right: 15px; }
+        .bottom .button-container button { margin-left: 10px; }
+        .layui-form-label { white-space: nowrap; }
+        .field-tips { font-size: 14px; color: #5f5f5f; cursor: help; margin-left: 4px; vertical-align: middle; }
+        .field-tips:hover { color: #1e9fff; }
+        .required-mark { color: #ff5722; margin-right: 2px; }
+        /* 后端探测结果等动态状态文案（非字段描述，允许灰字常显） */
+        .field-status { color: #5f5f5f; font-size: 12px; line-height: 20px; margin-top: 8px; }
+    </style>
 </head>
 <body>
-<div>
-    <div class="layui-card">
-        <div class="layui-card-body" style="padding:20px">
-            <form class="layui-form" lay-filter="mappingForm">
-                <input type="hidden" name="id" id="mappingId">
-                <div class="layui-form-item">
-                    <label class="layui-form-label">分类</label>
-                    <div class="layui-input-block">
-                        <select name="category_id" id="categorySelect" lay-verify="required">
-                            <option value="">请选择分类</option>
-                        </select>
-                    </div>
+<form class="layui-form" lay-filter="mappingForm">
+    <input type="hidden" name="id" id="mappingId">
+    <div class="layui-row">
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>分类<i class="layui-icon layui-icon-tips field-tips" data-tips="客户端按分类别名调用，系统在该分类下按优先级挑选渠道"></i></label>
+            <div class="layui-input-block">
+                <select name="category_id" id="categorySelect" lay-verify="required" lay-search>
+                    <option value="">请选择分类</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>渠道<i class="layui-icon layui-icon-tips field-tips" data-tips="该映射实际转发的上游渠道，列表包含已禁用与未配置模型的渠道，便于先建映射再启用"></i></label>
+            <div class="layui-input-block">
+                <select name="channel_id" id="channelSelect" lay-verify="required" lay-search>
+                    <option value="">请选择渠道</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>实际模型<i class="layui-icon layui-icon-tips field-tips" data-tips="上游渠道真实接受的模型名，如 qwen-plus、gpt-4o-mini"></i></label>
+            <div class="layui-input-block">
+                <input type="text" name="actual_model" lay-verify="required" placeholder="请输入实际模型名，如 qwen-plus" class="layui-input" autocomplete="off" style="width:400px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">客户端名<i class="layui-icon layui-icon-tips field-tips" data-tips="客户端可见的模型名，留空则等同于实际模型名；同名会被优先匹配"></i></label>
+            <div class="layui-input-block">
+                <input type="text" name="client_model" placeholder="客户端可见的模型名，留空等于实际模型名" class="layui-input" autocomplete="off" style="width:400px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">能力标签<i class="layui-icon layui-icon-tips field-tips" data-tips="声明该模型支持的能力，供调度时按请求特征筛选渠道；不确定时保持「对话」「流式」"></i></label>
+            <div class="layui-input-block" id="capabilitiesBlock">
+                <input type="checkbox" name="cap_chat" lay-skin="primary" title="对话" checked>
+                <input type="checkbox" name="cap_vision" lay-skin="primary" title="视觉">
+                <input type="checkbox" name="cap_tools" lay-skin="primary" title="工具调用">
+                <input type="checkbox" name="cap_json_mode" lay-skin="primary" title="JSON模式">
+                <input type="checkbox" name="cap_stream" lay-skin="primary" title="流式" checked>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">上下文上限<i class="layui-icon layui-icon-tips field-tips" data-tips="上游模型的总 token 上限；填写后代理会自动截断超出范围的 max_tokens，避免输出被上游截断"></i></label>
+            <div class="layui-input-block">
+                <div class="layui-input-inline" style="width:200px;">
+                    <input type="number" name="context_length" id="contextLengthInput" placeholder="总 token 上限，如 128000" class="layui-input">
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">渠道</label>
-                    <div class="layui-input-block">
-                        <select name="channel_id" id="channelSelect" lay-verify="required" lay-search>
-                            <option value="">请选择渠道</option>
-                        </select>
-                    </div>
+                <div class="layui-input-inline" style="width:200px;">
+                    <input type="number" name="max_output_tokens" id="maxOutputTokensInput" placeholder="最大输出，如 8192" class="layui-input">
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">实际模型名</label>
-                    <div class="layui-input-block">
-                        <input type="text" name="actual_model" lay-verify="required" placeholder="请输入实际模型名，如 qwen-plus" class="layui-input">
-                    </div>
+                <div class="layui-input-inline">
+                    <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" id="probeBtn"><i class="fa fa-magic"></i> 测试上限</button>
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">客户端模型名</label>
-                    <div class="layui-input-block">
-                        <input type="text" name="client_model" placeholder="客户端可见的模型名，留空等于实际模型名" class="layui-input">
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">能力标签</label>
-                    <div class="layui-input-block" id="capabilitiesBlock">
-                        <input type="checkbox" name="cap_chat" lay-skin="primary" title="对话" checked>
-                        <input type="checkbox" name="cap_vision" lay-skin="primary" title="视觉">
-                        <input type="checkbox" name="cap_tools" lay-skin="primary" title="工具调用">
-                        <input type="checkbox" name="cap_json_mode" lay-skin="primary" title="JSON模式">
-                        <input type="checkbox" name="cap_stream" lay-skin="primary" title="流式" checked>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">上下文长度</label>
-                    <div class="layui-input-inline" style="width:200px;">
-                        <input type="number" name="context_length" id="contextLengthInput" placeholder="如 128000（总 token 上限）" class="layui-input">
-                    </div>
-                    <div class="layui-input-inline" style="width:200px;">
-                        <input type="number" name="max_output_tokens" id="maxOutputTokensInput" placeholder="最大输出 tokens，如 8192" class="layui-input">
-                    </div>
-                    <div class="layui-input-inline">
-                        <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" id="probeBtn"><i class="fa fa-magic"></i> 测试上限</button>
-                    </div>
-                    <div class="layui-form-mid layui-word-aux" id="probeHint">填写后调用将自动截断 max_tokens 防止输出被截断</div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">参数规则</label>
-                    <div class="layui-input-block">
-                        <textarea name="parameter_rules" placeholder='JSON配置，如 {"temperature":{"max":2},"max_tokens":{"default":4096}}' class="layui-textarea" rows="3"></textarea>
-                        <div class="layui-form-mid layui-word-aux">定义参数范围和默认值，客户端传参超出范围时按规则处理</div>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">模型别名</label>
-                    <div class="layui-input-block">
-                        <textarea name="model_aliases" placeholder='JSON数组，如 ["gpt-4o","gpt-4o-2024-05-13"]' class="layui-textarea" rows="2"></textarea>
-                        <div class="layui-form-mid layui-word-aux">多个客户端模型名映射到同一个上游模型</div>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">优先级</label>
-                    <div class="layui-input-block">
-                        <input type="number" name="priority" value="0" class="layui-input">
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">状态</label>
-                    <div class="layui-input-block">
-                        <input type="checkbox" name="status" lay-skin="switch" lay-text="启用|禁用" value="1" checked>
-                    </div>
-                </div>
-                <div class="layui-form-item" style="text-align:center;margin-top:30px">
-                    <button class="layui-btn" lay-submit lay-filter="submitForm">保存</button>
-                    <button type="reset" class="layui-btn layui-btn-primary">重置</button>
-                </div>
-            </form>
+                <div class="field-status" id="probeHint">填写后调用将自动截断 max_tokens 防止输出被截断</div>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">参数规则<i class="layui-icon layui-icon-tips field-tips" data-tips="定义参数取值范围与默认值，客户端传参超出范围时按规则处理。JSON 示例：{&quot;temperature&quot;:{&quot;max&quot;:2}}"></i></label>
+            <div class="layui-input-block">
+                <textarea name="parameter_rules" placeholder='JSON配置，如 {"temperature":{"max":2},"max_tokens":{"default":4096}}' class="layui-textarea" rows="3" style="max-width:560px;"></textarea>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">模型别名<i class="layui-icon layui-icon-tips field-tips" data-tips="JSON 数组，多个客户端模型名可映射到同一个上游模型，如 [&quot;gpt-4o&quot;,&quot;gpt-4o-2024-05-13&quot;]"></i></label>
+            <div class="layui-input-block">
+                <textarea name="model_aliases" placeholder='JSON数组，如 ["gpt-4o","gpt-4o-2024-05-13"]' class="layui-textarea" rows="2" style="max-width:560px;"></textarea>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">优先级<i class="layui-icon layui-icon-tips field-tips" data-tips="同一分类下数值越大越优先被调度；动态优先级开启后会在该值基线上下浮动"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="priority" value="0" class="layui-input" style="width:150px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">状态<i class="layui-icon layui-icon-tips field-tips" data-tips="禁用后该映射不参与调度，渠道与配额配置保留"></i></label>
+            <div class="layui-input-block">
+                <input type="checkbox" name="status" lay-skin="switch" lay-text="启用|禁用" value="1" checked>
+            </div>
         </div>
     </div>
-</div>
+    <div class="bottom">
+        <div class="button-container">
+            <button type="submit" class="layui-btn layui-btn-normal layui-btn-sm" lay-submit lay-filter="submitForm">
+                <i class="layui-icon layui-icon-ok"></i> 提交保存
+            </button>
+            <button type="reset" class="layui-btn layui-btn-primary layui-btn-sm">
+                <i class="layui-icon layui-icon-refresh"></i> 重置
+            </button>
+        </div>
+    </div>
+</form>
 
 <script src="{{ asset('CmsProUi/component/layui/layui.js') }}"></script>
 <script src="{{ asset('CmsProUi/component/pear/pear.js') }}"></script>
@@ -111,6 +128,15 @@ layui.use(['form', 'layer', 'jquery'], function() {
         $ = layui.jquery;
 
     $.ajaxSetup({ headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' } });
+
+    // 字段说明：表单名称右侧问号图标悬停展示 tips
+    $(document).on('mouseenter', '.field-tips', function() {
+        var $icon = $(this);
+        if (!$icon.attr('data-tips')) { return; }
+        layer.tips($icon.attr('data-tips'), $icon, { tips: [1, '#5f5f5f'], time: 8000, maxWidth: 320 });
+    }).on('mouseleave', '.field-tips', function() {
+        layer.closeAll('tips');
+    });
 
     var editId = new URLSearchParams(window.location.search).get('id');
     var copyId = new URLSearchParams(window.location.search).get('copy_id');

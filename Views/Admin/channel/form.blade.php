@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,194 +9,203 @@
     <link rel="stylesheet" href="{{ asset('Admin/css/admin.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/variables.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/reset.css') }}">
+    <style>
+        html, body { height: 100%; margin: 0; overflow: hidden; background: #fff; }
+        *, *::before, *::after { box-sizing: border-box; }
+        .layui-form { height: 100%; background: #fff; }
+        .layui-form > .layui-row { height: calc(100vh - 52px); overflow-y: auto; padding: 15px; margin: 0; background: #fff; }
+        .bottom { height: 52px; background: #fff; border-top: 1px solid #e6e6e6; text-align: right; }
+        .bottom .button-container { display: inline-block; line-height: 52px; padding-right: 15px; }
+        .bottom .button-container button { margin-left: 10px; }
+        .layui-form-label { white-space: nowrap; }
+        .field-tips { font-size: 14px; color: #5f5f5f; cursor: help; margin-left: 4px; vertical-align: middle; }
+        .field-tips:hover { color: #1e9fff; }
+        .required-mark { color: #ff5722; margin-right: 2px; }
+        /* 高级配置折叠 */
+        .adv-toggle { cursor: pointer; color: #1e9fff; font-size: 14px; user-select: none; padding: 8px 0; display: inline-block; }
+        .adv-toggle:hover { color: #108ee9; }
+        .adv-toggle .arrow { display: inline-block; transition: transform 0.2s; margin-right: 4px; font-size: 12px; }
+        .adv-toggle.expanded .arrow { transform: rotate(90deg); }
+        .adv-section { display: none; border-left: 3px solid #e6e6e6; margin-left: 8px; padding-left: 16px; margin-bottom: 10px; }
+    </style>
 </head>
-<style>
-    .adv-toggle { cursor: pointer; color: #1e9fff; font-size: 14px; user-select: none; padding: 8px 0; display: inline-block; }
-    .adv-toggle:hover { color: #108ee9; }
-    .adv-toggle .arrow { display: inline-block; transition: transform 0.2s; margin-right: 4px; font-size: 12px; }
-    .adv-toggle.expanded .arrow { transform: rotate(90deg); }
-    .adv-section { display: none; border-left: 3px solid #e6e6e6; margin-left: 8px; padding-left: 16px; margin-bottom: 10px; }
-</style>
 <body>
-<div>
-    <div class="layui-card">
-        <div class="layui-card-body" style="padding:20px">
-            <form class="layui-form" lay-filter="channelForm">
-                <input type="hidden" name="id" id="channelId">
-                <div class="layui-form-item">
-                    <label class="layui-form-label">名称</label>
-                    <div class="layui-input-block">
-                        <input type="text" name="name" lay-verify="required" placeholder="请输入渠道名称" class="layui-input">
-                    </div>
+<form class="layui-form" lay-filter="channelForm">
+    <input type="hidden" name="id" id="channelId">
+    <div class="layui-row">
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>名称<i class="layui-icon layui-icon-tips field-tips" data-tips="渠道展示名称，用于后台列表与映射选择，建议体现供应商与用途"></i></label>
+            <div class="layui-input-block">
+                <input type="text" name="name" lay-verify="required" placeholder="请输入渠道名称" class="layui-input" autocomplete="off" style="width:400px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>供应商<i class="layui-icon layui-icon-tips field-tips" data-tips="选择上游服务商后会自动填充默认 API 地址与上游协议，可再手工修改"></i></label>
+            <div class="layui-input-block">
+                <select name="provider" id="providerSelect" lay-verify="required" lay-filter="providerChange">
+                    <option value="">请选择供应商</option>
+                    <option value="dashscope">DashScope (通义千问)</option>
+                    <option value="zhipu">智谱 (GLM)</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="yi">零一万物 (Yi)</option>
+                    <option value="groq">Groq</option>
+                    <option value="together">Together</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="cline">Cline</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="custom">自定义</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">上游协议<i class="layui-icon layui-icon-tips field-tips" data-tips="不选则根据供应商自动判断；选定后会按协议自动设置鉴权方式与鉴权配置"></i></label>
+            <div class="layui-input-block">
+                <select name="upstream_protocol" id="upstreamProtocolSelect" lay-filter="protocolChange">
+                    <option value="">跟随供应商</option>
+                    <option value="openai_compatible">OpenAI Compatible</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="anthropic">Anthropic</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">分组<i class="layui-icon layui-icon-tips field-tips" data-tips="渠道所属分组，影响配额倍率与路由范围；分组倍率会显示在下拉选项后"></i></label>
+            <div class="layui-input-block">
+                <select name="group_name" id="groupNameSelect" lay-filter="groupChange">
+                    <option value="default">default（默认）</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">标签<i class="layui-icon layui-icon-tips field-tips" data-tips="自由填写的分类标签，用于列表批量筛选与批量管理"></i></label>
+            <div class="layui-input-block">
+                <input type="text" name="tag" placeholder="标签（用于批量管理）" class="layui-input" autocomplete="off" style="width:300px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>API地址<i class="layui-icon layui-icon-tips field-tips" data-tips="上游接口基址，如 https://api.openai.com/v1；代理会在此地址后拼接待调用的端点"></i></label>
+            <div class="layui-input-block">
+                <input type="text" name="api_base" id="apiBaseInput" lay-verify="required" placeholder="请输入API地址" class="layui-input" autocomplete="off" style="width:560px;">
+            </div>
+        </div>
+        <div id="singleKeySection">
+            <div class="layui-form-item">
+                <label class="layui-form-label">API密钥<i class="layui-icon layui-icon-tips field-tips" data-tips="上游供应商的密钥；编辑已有渠道时留空表示不修改原密钥"></i></label>
+                <div class="layui-input-block">
+                    <input type="text" name="api_key" id="apiKeyInput" placeholder="请输入API密钥" class="layui-input" autocomplete="off" style="width:560px;">
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">供应商</label>
-                    <div class="layui-input-block">
-                        <select name="provider" id="providerSelect" lay-verify="required" lay-filter="providerChange">
-                            <option value="">请选择供应商</option>
-                            <option value="dashscope">DashScope (通义千问)</option>
-                            <option value="zhipu">智谱 (GLM)</option>
-                            <option value="deepseek">DeepSeek</option>
-                            <option value="yi">零一万物 (Yi)</option>
-                            <option value="groq">Groq</option>
-                            <option value="together">Together</option>
-                            <option value="openrouter">OpenRouter</option>
-                            <option value="cline">Cline</option>
-                            <option value="gemini">Gemini</option>
-                            <option value="anthropic">Anthropic</option>
-                            <option value="custom">自定义</option>
-                        </select>
-                    </div>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">多Key<i class="layui-icon layui-icon-tips field-tips" data-tips="开启后该渠道维护一组密钥，请求时按策略分配，单Key失效不会影响整个渠道"></i></label>
+            <div class="layui-input-block" id="multiKeySwitchSection">
+                <input type="checkbox" name="is_multi_key" lay-skin="switch" lay-text="开启|关闭" value="1" lay-filter="multiKeySwitch">
+            </div>
+        </div>
+        <div class="layui-form-item" id="multiKeySection" style="display:none;">
+            <label class="layui-form-label">密钥列表<i class="layui-icon layui-icon-tips field-tips" data-tips="每个密钥可填备注便于区分；系统按选择的策略轮询或随机使用，失败密钥会被临时停用"></i></label>
+            <div class="layui-input-block">
+                <div id="multiKeyRows"></div>
+                <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" id="btnAddKeyRow"><i class="fa fa-plus"></i> 增加密钥</button>
+            </div>
+        </div>
+        <div class="layui-form-item" id="multiKeyModeSection" style="display:none;">
+            <label class="layui-form-label">Key策略<i class="layui-icon layui-icon-tips field-tips" data-tips="轮询按顺序循环使用密钥；随机每次随机挑选，适合上游按密钥独立限流的场景"></i></label>
+            <div class="layui-input-block">
+                <select name="multi_key_mode" id="multiKeyModeSelect">
+                    <option value="polling">轮询（按顺序循环）</option>
+                    <option value="random">随机</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">鉴权方式<i class="layui-icon layui-icon-tips field-tips" data-tips="Bearer Token 走 Authorization 头；Query参数拼在 URL；自定义Header 写入指定请求头。切换上游协议时会自动带出默认值"></i></label>
+            <div class="layui-input-block">
+                <select name="auth_type">
+                    <option value="bearer">Bearer Token</option>
+                    <option value="query_key">Query参数</option>
+                    <option value="header_key">自定义Header</option>
+                </select>
+            </div>
+        </div>
+        <div style="padding-left:110px;margin-bottom:10px">
+            <span class="adv-toggle" id="advToggle"><span class="arrow">▶</span> 高级配置（选填）</span>
+        </div>
+        <div class="adv-section" id="advSection">
+            <div class="layui-form-item">
+                <label class="layui-form-label">鉴权配置<i class="layui-icon layui-icon-tips field-tips" data-tips="JSON 配置：query_key 时填参数名，header_key 时填 Header 名，如 {&quot;key_name&quot;:&quot;x-api-key&quot;}"></i></label>
+                <div class="layui-input-block">
+                    <textarea name="auth_config" placeholder='JSON配置，如 {"key_name":"x-api-key"}' class="layui-textarea" rows="2" style="max-width:560px;"></textarea>
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">上游协议</label>
-                    <div class="layui-input-block">
-                        <select name="upstream_protocol" id="upstreamProtocolSelect" lay-filter="protocolChange">
-                            <option value="">跟随供应商</option>
-                            <option value="openai_compatible">OpenAI Compatible</option>
-                            <option value="gemini">Gemini</option>
-                            <option value="anthropic">Anthropic</option>
-                        </select>
-                        <div class="layui-form-mid layui-word-aux">不选则根据供应商自动判断</div>
-                    </div>
+            </div>
+            <div class="layui-form-item">
+                <label class="layui-form-label">自定义头<i class="layui-icon layui-icon-tips field-tips" data-tips="附加到上游请求的额外 Header，JSON 格式，如 {&quot;X-Org-Id&quot;:&quot;org123&quot;}"></i></label>
+                <div class="layui-input-block">
+                    <textarea name="headers_config" placeholder='JSON配置，如 {"X-Org-Id":"org123"}' class="layui-textarea" rows="2" style="max-width:560px;"></textarea>
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">分组</label>
-                    <div class="layui-input-block">
-                        <select name="group_name" id="groupNameSelect" lay-filter="groupChange">
-                            <option value="default">default（默认）</option>
-                        </select>
-                        <div class="layui-form-mid layui-word-aux">渠道所属分组，影响配额倍率与路由</div>
-                    </div>
+            </div>
+            <div class="layui-form-item">
+                <label class="layui-form-label">端点配置<i class="layui-icon layui-icon-tips field-tips" data-tips="自定义各能力对应的上游路径，JSON 格式，如 {&quot;chat&quot;:&quot;/chat/completions&quot;,&quot;models&quot;:&quot;/models&quot;}"></i></label>
+                <div class="layui-input-block">
+                    <textarea name="endpoint_config" placeholder='JSON配置，如 {"chat":"/chat/completions","models":"/models"}' class="layui-textarea" rows="2" style="max-width:560px;"></textarea>
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">标签</label>
-                    <div class="layui-input-block">
-                        <input type="text" name="tag" placeholder="标签（用于批量管理）" class="layui-input">
-                    </div>
+            </div>
+            <div class="layui-form-item">
+                <label class="layui-form-label">协议配置<i class="layui-icon layui-icon-tips field-tips" data-tips="上游协议的特有参数，JSON 格式；一般留空使用协议默认值"></i></label>
+                <div class="layui-input-block">
+                    <textarea name="protocol_config" placeholder="JSON配置，协议特有参数" class="layui-textarea" rows="2" style="max-width:560px;"></textarea>
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">API地址</label>
-                    <div class="layui-input-block">
-                        <input type="text" name="api_base" id="apiBaseInput" lay-verify="required" placeholder="请输入API地址" class="layui-input">
-                    </div>
+            </div>
+            <div class="layui-form-item">
+                <label class="layui-form-label">模型发现<i class="layui-icon layui-icon-tips field-tips" data-tips="配置如何从上游拉取模型列表，JSON 格式，如 {&quot;path&quot;:&quot;/models&quot;,&quot;field&quot;:&quot;data[].id&quot;}；留空使用默认方式"></i></label>
+                <div class="layui-input-block">
+                    <textarea name="discover_models_config" placeholder='JSON配置，如 {"path":"/models","field":"data[].id"}' class="layui-textarea" rows="2" style="max-width:560px;"></textarea>
                 </div>
-                <div id="singleKeySection">
-                <div class="layui-form-item">
-                    <label class="layui-form-label">API密钥</label>
-                    <div class="layui-input-block">
-                        <input type="text" name="api_key" id="apiKeyInput" placeholder="请输入API密钥" class="layui-input">
-                    </div>
-                </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">多Key模式</label>
-                    <div class="layui-input-block" id="multiKeySwitchSection">
-                        <input type="checkbox" name="is_multi_key" lay-skin="switch" lay-text="开启|关闭" value="1" lay-filter="multiKeySwitch">
-                    </div>
-                </div>
-                <div class="layui-form-item" id="multiKeySection" style="display:none;">
-                    <label class="layui-form-label">API密钥列表</label>
-                    <div class="layui-input-block">
-                        <div id="multiKeyRows"></div>
-                        <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" id="btnAddKeyRow"><i class="fa fa-plus"></i> 增加密钥</button>
-                        <div class="layui-form-mid layui-word-aux">多Key模式：每个密钥可填写备注，系统自动轮询使用</div>
-                    </div>
-                </div>
-                <div class="layui-form-item" id="multiKeyModeSection" style="display:none;">
-                    <label class="layui-form-label">Key选择策略</label>
-                    <div class="layui-input-block">
-                        <select name="multi_key_mode" id="multiKeyModeSelect">
-                            <option value="polling">轮询（按顺序循环）</option>
-                            <option value="random">随机</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">鉴权方式</label>
-                    <div class="layui-input-block">
-                        <select name="auth_type">
-                            <option value="bearer">Bearer Token</option>
-                            <option value="query_key">Query参数</option>
-                            <option value="header_key">自定义Header</option>
-                        </select>
-                    </div>
-                </div>
-                <div style="padding-left:110px;margin-bottom:10px">
-                    <span class="adv-toggle" id="advToggle"><span class="arrow">▶</span> 高级配置（选填）</span>
-                </div>
-                <div class="adv-section" id="advSection">
-                <div class="layui-form-item">
-                    <label class="layui-form-label">鉴权配置</label>
-                    <div class="layui-input-block">
-                        <textarea name="auth_config" placeholder='JSON配置，如 {"key_name":"x-api-key"}' class="layui-textarea" rows="2"></textarea>
-                        <div class="layui-form-mid layui-word-aux">query_key时填参数名，header_key时填Header名</div>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">自定义Header</label>
-                    <div class="layui-input-block">
-                        <textarea name="headers_config" placeholder='JSON配置，如 {"X-Org-Id":"org123"}' class="layui-textarea" rows="2"></textarea>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">端点配置</label>
-                    <div class="layui-input-block">
-                        <textarea name="endpoint_config" placeholder='JSON配置，如 {"chat":"/chat/completions","models":"/models"}' class="layui-textarea" rows="2"></textarea>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">协议配置</label>
-                    <div class="layui-input-block">
-                        <textarea name="protocol_config" placeholder="JSON配置，协议特有参数" class="layui-textarea" rows="2"></textarea>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">模型发现</label>
-                    <div class="layui-input-block">
-                        <textarea name="discover_models_config" placeholder='JSON配置，如 {"path":"/models","field":"data[].id"}' class="layui-textarea" rows="2"></textarea>
-                        <div class="layui-form-mid layui-word-aux">配置如何从上游获取模型列表，留空使用默认方式</div>
-                    </div>
-                </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">备注</label>
-                    <div class="layui-input-block">
-                        <textarea name="remark" placeholder="渠道备注信息" class="layui-textarea" rows="2"></textarea>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">优先级</label>
-                    <div class="layui-input-block">
-                        <input type="number" name="priority" value="0" class="layui-input">
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">超时(秒)</label>
-                    <div class="layui-input-block">
-                        <input type="number" name="timeout" value="60" class="layui-input">
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">最大重试</label>
-                    <div class="layui-input-block">
-                        <input type="number" name="max_retries" value="1" class="layui-input">
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">状态</label>
-                    <div class="layui-input-block">
-                        <input type="checkbox" name="status" lay-skin="switch" lay-text="启用|禁用" value="1" checked>
-                    </div>
-                </div>
-                <div class="layui-form-item" style="text-align:center;margin-top:30px">
-                    <button class="layui-btn" lay-submit lay-filter="submitForm">保存</button>
-                    <button type="reset" class="layui-btn layui-btn-primary">重置</button>
-                </div>
-            </form>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">备注<i class="layui-icon layui-icon-tips field-tips" data-tips="渠道备注信息，仅后台展示，可记录额度到期时间等"></i></label>
+            <div class="layui-input-block">
+                <textarea name="remark" placeholder="渠道备注信息" class="layui-textarea" rows="2" style="max-width:560px;"></textarea>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">优先级<i class="layui-icon layui-icon-tips field-tips" data-tips="数值越大越优先调度；动态优先级开启后会围绕该值基线自动升降"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="priority" value="0" class="layui-input" style="width:150px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">超时<i class="layui-icon layui-icon-tips field-tips" data-tips="单位：秒。单次上游请求的超时时间，流式请求按首字节与空闲超时计算"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="timeout" value="60" class="layui-input" style="width:150px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">最大重试<i class="layui-icon layui-icon-tips field-tips" data-tips="该渠道内单请求的最大重试次数，与全局「最大尝试数」共同约束重试总量"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="max_retries" value="1" class="layui-input" style="width:150px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">状态<i class="layui-icon layui-icon-tips field-tips" data-tips="启用后参与调度；未绑定模型的渠道启用时会被自动降级为「未配置模型」"></i></label>
+            <div class="layui-input-block">
+                <input type="checkbox" name="status" lay-skin="switch" lay-text="启用|禁用" value="1" checked>
+            </div>
         </div>
     </div>
-</div>
+    <div class="bottom">
+        <div class="button-container">
+            <button type="submit" class="layui-btn layui-btn-normal layui-btn-sm" lay-submit lay-filter="submitForm">
+                <i class="layui-icon layui-icon-ok"></i> 提交保存
+            </button>
+            <button type="reset" class="layui-btn layui-btn-primary layui-btn-sm">
+                <i class="layui-icon layui-icon-refresh"></i> 重置
+            </button>
+        </div>
+    </div>
+</form>
 
 <script src="{{ asset('CmsProUi/component/layui/layui.js') }}"></script>
 <script src="{{ asset('CmsProUi/component/pear/pear.js') }}"></script>
@@ -207,6 +216,15 @@ layui.use(['form', 'layer', 'jquery'], function() {
         $ = layui.jquery;
 
     $.ajaxSetup({ headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' } });
+
+    // 字段说明：表单名称右侧问号图标悬停展示 tips
+    $(document).on('mouseenter', '.field-tips', function() {
+        var $icon = $(this);
+        if (!$icon.attr('data-tips')) { return; }
+        layer.tips($icon.attr('data-tips'), $icon, { tips: [1, '#5f5f5f'], time: 8000, maxWidth: 320 });
+    }).on('mouseleave', '.field-tips', function() {
+        layer.closeAll('tips');
+    });
 
     var editId = new URLSearchParams(window.location.search).get('id');
     var copyFromId = new URLSearchParams(window.location.search).get('copy_from');

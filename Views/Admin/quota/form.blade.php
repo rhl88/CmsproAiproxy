@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,109 +9,120 @@
     <link rel="stylesheet" href="{{ asset('Admin/css/admin.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/variables.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/reset.css') }}">
+    <style>
+        html, body { height: 100%; margin: 0; overflow: hidden; background: #fff; }
+        *, *::before, *::after { box-sizing: border-box; }
+        .layui-form { height: 100%; background: #fff; }
+        .layui-form > .layui-row { height: calc(100vh - 52px); overflow-y: auto; padding: 15px; margin: 0; background: #fff; }
+        .bottom { height: 52px; background: #fff; border-top: 1px solid #e6e6e6; text-align: right; }
+        .bottom .button-container { display: inline-block; line-height: 52px; padding-right: 15px; }
+        .bottom .button-container button { margin-left: 10px; }
+        .layui-form-label { white-space: nowrap; }
+        .field-tips { font-size: 14px; color: #5f5f5f; cursor: help; margin-left: 4px; vertical-align: middle; }
+        .field-tips:hover { color: #1e9fff; }
+        .required-mark { color: #ff5722; margin-right: 2px; }
+    </style>
 </head>
 <body>
-<div>
-    <div class="layui-card">
-        <div class="layui-card-body" style="padding:20px">
-            <form class="layui-form" lay-filter="quotaForm">
-                <input type="hidden" name="id" id="id">
-                <div class="layui-form-item">
-                    <label class="layui-form-label">渠道</label>
-                    <div class="layui-input-block">
-                        <select name="channel_id" id="channel_id" lay-verify="required" lay-filter="channelChange">
-                            <option value="">请选择渠道</option>
-                        </select>
-                    </div>
+<form class="layui-form" lay-filter="quotaForm">
+    <input type="hidden" name="id" id="id">
+    <div class="layui-row">
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>渠道<i class="layui-icon layui-icon-tips field-tips" data-tips="额度挂载的渠道，仅可选择启用状态的渠道；切换后会自动加载该渠道已绑定的模型"></i></label>
+            <div class="layui-input-block">
+                <select name="channel_id" id="channel_id" lay-verify="required" lay-filter="channelChange" lay-search>
+                    <option value="">请选择渠道</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item" id="model-item" style="display:none;">
+            <label class="layui-form-label">具体模型<i class="layui-icon layui-icon-tips field-tips" data-tips="留空表示该渠道的全部模型共用此额度；选择具体模型后仅对该模型生效"></i></label>
+            <div class="layui-input-block">
+                <select name="model" id="model_select">
+                    <option value="">渠道级（全部模型）</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>额度类型<i class="layui-icon layui-icon-tips field-tips" data-tips="Token额度按消耗的 token 计数；请求次数按调用次数计数；RPM限制按每分钟请求数限制"></i></label>
+            <div class="layui-input-block">
+                <select name="quota_type" id="quota_type" lay-verify="required">
+                    <option value="">请选择额度类型</option>
+                    <option value="tokens">Token额度</option>
+                    <option value="requests">请求次数</option>
+                    <option value="rpm">RPM限制</option>
+                </select>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>重置类型<i class="layui-icon layui-icon-tips field-tips" data-tips="滚动窗口适合 RPM/短时配额；自然日/自然月适合日额度与月度免费次数；周期滚动适合订阅付费"></i></label>
+            <div class="layui-input-block">
+                <select name="reset_type" id="reset_type" lay-verify="required" lay-filter="resetTypeChange">
+                    <option value="">请选择重置类型</option>
+                    <option value="rolling_window">滚动窗口（RPM/短时配额）</option>
+                    <option value="daily">自然日重置（日额度）</option>
+                    <option value="monthly">自然月重置（月度免费次数）</option>
+                    <option value="periodic">周期滚动（订阅付费）</option>
+                </select>
+            </div>
+        </div>
+        <!-- 滚动窗口参数 -->
+        <div class="layui-form-item reset-option" id="opt-rolling_window" style="display:none;">
+            <label class="layui-form-label">窗口时长<i class="layui-icon layui-icon-tips field-tips" data-tips="单位：分钟。每次请求从窗口起点向后滚动，用完等窗口时长后自动恢复"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="window_minutes" id="window_minutes" placeholder="分钟数，如300表示5小时" class="layui-input" min="1" style="width:200px;">
+            </div>
+        </div>
+        <!-- 日重置参数 -->
+        <div class="layui-form-item reset-option" id="opt-daily" style="display:none;">
+            <label class="layui-form-label">重置时间<i class="layui-icon layui-icon-tips field-tips" data-tips="UTC 时间，北京时间 = UTC + 8 小时；到点后已用额度自动归零"></i></label>
+            <div class="layui-input-block">
+                <input type="text" name="reset_hour" id="reset_hour" placeholder="选择时间（UTC）" class="layui-input" readonly style="width:180px;">
+            </div>
+        </div>
+        <!-- 月重置参数 -->
+        <div class="layui-form-item reset-option" id="opt-monthly" style="display:none;">
+            <label class="layui-form-label">重置日期<i class="layui-icon layui-icon-tips field-tips" data-tips="每月几号归零；时间按 UTC 计，北京时间 = UTC + 8 小时"></i></label>
+            <div class="layui-input-block">
+                <div class="layui-input-inline" style="width:90px;">
+                    <input type="text" name="reset_day" id="reset_day" placeholder="日期" class="layui-input" readonly>
                 </div>
-                <div class="layui-form-item" id="model-item" style="display:none;">
-                    <label class="layui-form-label">具体模型</label>
-                    <div class="layui-input-block">
-                        <select name="model" id="model_select">
-                            <option value="">渠道级（全部模型）</option>
-                        </select>
-                        <div class="layui-form-mid layui-word-aux">留空表示该渠道的全部模型共用此额度</div>
-                    </div>
+                <div class="layui-input-inline" style="width:180px;">
+                    <input type="text" name="reset_hour_monthly" id="reset_hour_monthly" placeholder="时间（UTC）" class="layui-input" readonly>
                 </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">额度类型</label>
-                    <div class="layui-input-block">
-                        <select name="quota_type" id="quota_type" lay-verify="required">
-                            <option value="">请选择额度类型</option>
-                            <option value="tokens">Token额度</option>
-                            <option value="requests">请求次数</option>
-                            <option value="rpm">RPM限制</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="layui-form-item">
-                    <label class="layui-form-label">重置类型</label>
-                    <div class="layui-input-block">
-                        <select name="reset_type" id="reset_type" lay-verify="required" lay-filter="resetTypeChange">
-                            <option value="">请选择重置类型</option>
-                            <option value="rolling_window">滚动窗口（RPM/短时配额）</option>
-                            <option value="daily">自然日重置（日额度）</option>
-                            <option value="monthly">自然月重置（月度免费次数）</option>
-                            <option value="periodic">周期滚动（订阅付费）</option>
-                        </select>
-                    </div>
-                </div>
-                <!-- 滚动窗口参数 -->
-                <div class="layui-form-item reset-option layui-inline-group" id="opt-rolling_window" style="display:none;">
-                    <label class="layui-form-label">窗口时长</label>
-                    <div class="layui-input-inline" style="width:250px;">
-                        <input type="number" name="window_minutes" id="window_minutes" placeholder="分钟数，如300表示5小时" class="layui-input" min="1">
-                    </div>
-                    <div class="layui-form-mid layui-word-aux">每次请求从窗口起点向后滚动，用完等窗口时长自动恢复</div>
-                </div>
-                <!-- 日重置参数 -->
-                <div class="layui-form-item reset-option layui-inline-group" id="opt-daily" style="display:none;">
-                    <label class="layui-form-label">重置时间(UTC)</label>
-                    <div class="layui-input-inline" style="width:180px;">
-                        <input type="text" name="reset_hour" id="reset_hour" placeholder="选择时间" class="layui-input" readonly>
-                    </div>
-                    <div class="layui-form-mid layui-word-aux">北京时间 = UTC + 8 小时</div>
-                </div>
-                <!-- 月重置参数 -->
-                <div class="layui-form-item reset-option layui-inline-group" id="opt-monthly" style="display:none;">
-                    <label class="layui-form-label">重置日期</label>
-                    <div class="layui-input-inline" style="width:75px;">
-                        <input type="text" name="reset_day" id="reset_day" placeholder="日期" class="layui-input" readonly>
-                    </div>
-                    <label class="layui-form-label" style="width:auto;padding-left:10px;">时间(UTC)</label>
-                    <div class="layui-input-inline" style="width:150px;">
-                        <input type="text" name="reset_hour_monthly" id="reset_hour_monthly" placeholder="选择时间" class="layui-input" readonly>
-                    </div>
-                </div>
-                <!-- 周期滚动参数 -->
-                <div class="layui-form-item reset-option layui-inline-group" id="opt-periodic" style="display:none;">
-                    <label class="layui-form-label">周期天数</label>
-                    <div class="layui-input-inline" style="width:200px;">
-                        <input type="number" name="period_days" id="period_days" placeholder="请输入周期天数" class="layui-input" min="1">
-                    </div>
-                    <div class="layui-form-mid layui-word-aux">按开通订阅那天算起，每N天一个周期</div>
-                </div>
-                
-                <div class="layui-form-item">
-                    <label class="layui-form-label">额度上限</label>
-                    <div class="layui-input-block">
-                        <input type="number" name="quota_limit" lay-verify="required|number" placeholder="请输入额度上限" class="layui-input" min="0">
-                    </div>
-                </div>
-                <div class="layui-form-item" id="quota-used-item" style="display:none;">
-                    <label class="layui-form-label">已使用量</label>
-                    <div class="layui-input-block">
-                        <input type="number" name="quota_used" placeholder="已使用量" class="layui-input" min="0" value="0">
-                    </div>
-                </div>
-                <div class="layui-form-item" style="text-align:center;margin-top:30px">
-                    <button type="button" class="layui-btn" lay-submit lay-filter="submitForm">保存</button>
-                    <button type="reset" class="layui-btn layui-btn-primary">重置</button>
-                </div>
-            </form>
+            </div>
+        </div>
+        <!-- 周期滚动参数 -->
+        <div class="layui-form-item reset-option" id="opt-periodic" style="display:none;">
+            <label class="layui-form-label">周期天数<i class="layui-icon layui-icon-tips field-tips" data-tips="按开通订阅那天算起，每 N 天一个周期，周期结束额度归零"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="period_days" id="period_days" placeholder="请输入周期天数" class="layui-input" min="1" style="width:200px;">
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label"><span class="required-mark">*</span>额度上限<i class="layui-icon layui-icon-tips field-tips" data-tips="按额度类型计数的上限值：Token 额度填 token 数，请求次数填次数，RPM 填每分钟请求数"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="quota_limit" lay-verify="required|number" placeholder="请输入额度上限" class="layui-input" min="0" style="width:200px;">
+            </div>
+        </div>
+        <div class="layui-form-item" id="quota-used-item" style="display:none;">
+            <label class="layui-form-label">已使用量<i class="layui-icon layui-icon-tips field-tips" data-tips="已消耗的数量，可手工调整；改动后下一次重置或统计会以该值为起点"></i></label>
+            <div class="layui-input-block">
+                <input type="number" name="quota_used" placeholder="已使用量" class="layui-input" min="0" value="0" style="width:200px;">
+            </div>
         </div>
     </div>
-</div>
+    <div class="bottom">
+        <div class="button-container">
+            <button type="submit" class="layui-btn layui-btn-normal layui-btn-sm" lay-submit lay-filter="submitForm">
+                <i class="layui-icon layui-icon-ok"></i> 提交保存
+            </button>
+            <button type="reset" class="layui-btn layui-btn-primary layui-btn-sm">
+                <i class="layui-icon layui-icon-refresh"></i> 重置
+            </button>
+        </div>
+    </div>
+</form>
 
 <script src="{{ asset('CmsProUi/component/layui/layui.js') }}"></script>
 <script src="{{ asset('CmsProUi/component/pear/pear.js') }}"></script>
@@ -121,6 +132,15 @@ layui.use(['form', 'layer', 'jquery', 'laydate'], function() {
     var form = layui.form;
     var layer = layui.layer;
     var laydate = layui.laydate;
+
+    // 字段说明：表单名称右侧问号图标悬停展示 tips
+    $(document).on('mouseenter', '.field-tips', function() {
+        var $icon = $(this);
+        if (!$icon.attr('data-tips')) { return; }
+        layer.tips($icon.attr('data-tips'), $icon, { tips: [1, '#5f5f5f'], time: 8000, maxWidth: 320 });
+    }).on('mouseleave', '.field-tips', function() {
+        layer.closeAll('tips');
+    });
 
     // 初始化重置日期选择器（每月几号）
     laydate.render({
